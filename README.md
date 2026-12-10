@@ -33,6 +33,11 @@ upgrade when ready.
 | 7    | **Gloas** | TBD        | [Spec](specs/gloas) |
 | 8    | **Heze**  | TBD        | [Spec](specs/heze)  |
 
+The Heze experiment uses a per-slot attester cap to determine each epoch's
+length. Run its tests with
+`make test fork=dynamic_finality k=dynamic_finality debug=true`.
+[Dynamic finality specification](specs/_features/dynamic_finality/beacon-chain.md)
+
 ### Rendered viewers
 
 - https://ethereum.github.io/spec-viewer/

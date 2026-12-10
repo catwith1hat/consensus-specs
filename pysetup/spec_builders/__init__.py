@@ -2,6 +2,7 @@ from .altair import AltairSpecBuilder
 from .bellatrix import BellatrixSpecBuilder
 from .capella import CapellaSpecBuilder
 from .deneb import DenebSpecBuilder
+from .dynamic_finality import DynamicFinalitySpecBuilder
 from .eip7716 import EIP7716SpecBuilder
 from .eip7805 import EIP7805SpecBuilder
 from .eip8025 import EIP8025SpecBuilder
@@ -26,6 +27,7 @@ spec_builders = {
         FuluSpecBuilder,
         GloasSpecBuilder,
         HezeSpecBuilder,
+        DynamicFinalitySpecBuilder,
         EIP7716SpecBuilder,
         EIP7805SpecBuilder,
         EIP8025SpecBuilder,

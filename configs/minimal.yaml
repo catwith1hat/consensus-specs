@@ -64,6 +64,9 @@ EIP7805_FORK_EPOCH: 18446744073709551615
 EIP8198_FORK_VERSION: 0xe8198001
 EIP8198_FORK_EPOCH: 18446744073709551615
 
+# Dynamic finality for Heze (experimental)
+ATTESTER_CAP_PER_SLOT: 16
+
 # Time parameters
 # ---------------------------------------------------------------
 # [customized] 6000 milliseconds
