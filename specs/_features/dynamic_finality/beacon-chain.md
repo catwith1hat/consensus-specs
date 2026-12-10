@@ -82,6 +82,8 @@ Gloas are still available.
 - [Heze activation](fork.md)
 - [Fork choice](fork-choice.md)
 - [Validator duties](validator.md)
+- [Honest builder](builder.md)
+- [Weak subjectivity](weak-subjectivity.md)
 
 ## Configuration
 
@@ -337,7 +339,7 @@ def get_block_root(state: BeaconState, epoch: Epoch) -> Root:
     """
     Return a current or previous checkpoint root even after its slot ages out.
     """
-    if epoch == get_current_epoch(state) and get_epoch_start_slot(state, epoch) < state.slot:
+    if epoch == get_current_epoch(state) and state.current_epoch_checkpoint_root != Root():
         return state.current_epoch_checkpoint_root
     if epoch == get_previous_epoch(state) and epoch != get_current_epoch(state):
         return state.previous_epoch_checkpoint_root
@@ -524,6 +526,7 @@ def process_slots(state: BeaconState, slot: Slot) -> None:
             process_epoch(state)
             next_epoch = get_current_epoch(state) + 1
             state.previous_epoch_checkpoint_root = state.current_epoch_checkpoint_root
+            state.current_epoch_checkpoint_root = Root()
             state.epoch_start_slots.append(next_slot + compute_epoch_length(state, next_epoch))
         state.slot = next_slot
 ```
@@ -542,6 +545,9 @@ def process_slot(state: BeaconState) -> None:
     # Cache block root
     previous_block_root = hash_tree_root(state.latest_block_header)
     state.block_roots[slot_index] = previous_block_root
+    # [New in DynamicFinality]
+    if state.latest_block_header.slot == state.slot:
+        state.execution_payload_availability[slot_index] = Boolean(False)
     # [New in Gloas:EIP7732]
     # Unset the next payload availability
     next_slot_index = (state.slot + 1) % SLOTS_PER_HISTORICAL_ROOT

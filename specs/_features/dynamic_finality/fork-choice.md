@@ -19,11 +19,14 @@
   - [Modified `filter_node_tree`](#modified-filter_node_tree)
   - [Modified `store_target_checkpoint_state`](#modified-store_target_checkpoint_state)
   - [Modified `calculate_committee_fraction`](#modified-calculate_committee_fraction)
+  - [Modified `get_proposer_score`](#modified-get_proposer_score)
   - [Modified `is_head_weak`](#modified-is_head_weak)
+  - [Modified `is_parent_strong`](#modified-is_parent_strong)
   - [Modified `is_finalization_ok`](#modified-is_finalization_ok)
   - [Modified `get_proposer_head`](#modified-get_proposer_head)
   - [Modified `get_shuffling_dependent_root`](#modified-get_shuffling_dependent_root)
   - [Modified `update_proposer_boost_root`](#modified-update_proposer_boost_root)
+  - [Modified `update_checkpoints`](#modified-update_checkpoints)
   - [Modified `compute_pulled_up_tip`](#modified-compute_pulled_up_tip)
   - [Modified `on_tick_per_slot`](#modified-on_tick_per_slot)
   - [Modified `validate_target_epoch_against_current_time`](#modified-validate_target_epoch_against_current_time)
@@ -275,15 +278,42 @@ def store_target_checkpoint_state(store: Store, target: Checkpoint) -> None:
 ### Modified `calculate_committee_fraction`
 
 ```python
-def calculate_committee_fraction(state: BeaconState, committee_percent: Uint64) -> Gwei:
+def calculate_committee_fraction(
+    state: BeaconState,
+    committee_percent: Uint64,
+    # [New in DynamicFinality]
+    epoch_length: Slot | None = None,
+) -> Gwei:
     unslashed_and_active_indices: set[ValidatorIndex] = set()
     for index in get_active_validator_indices(state, get_current_epoch(state)):
         if not state.validators[index].slashed:
             unslashed_and_active_indices.add(index)
     total_balance = get_total_balance(state, unslashed_and_active_indices)
     # [Modified in DynamicFinality]
-    committee_weight = total_balance // Uint64(get_epoch_length(state, get_current_epoch(state)))
+    if epoch_length is None:
+        epoch_length = get_epoch_length(state, get_current_epoch(state))
+    committee_weight = total_balance // Uint64(epoch_length)
     return (committee_weight * committee_percent) // 100
+```
+
+### Modified `get_proposer_score`
+
+```python
+def get_proposer_score(store: Store) -> Gwei:
+    justified_checkpoint_state = store.checkpoint_states[store.justified_checkpoint]
+    # [Modified in DynamicFinality]
+    if store.proposer_boost_root in store.block_states:
+        boost_state = store.block_states[store.proposer_boost_root]
+        epoch_length = get_epoch_length(boost_state, get_current_epoch(boost_state))
+    else:
+        slot = get_current_slot(store)
+        epoch = get_branch_epoch_at_slot(store, store.justified_checkpoint.root, slot)
+        epoch_length = get_branch_epoch_start_slot(
+            justified_checkpoint_state, epoch + 1
+        ) - get_branch_epoch_start_slot(justified_checkpoint_state, epoch)
+    return calculate_committee_fraction(
+        justified_checkpoint_state, PROPOSER_SCORE_BOOST, epoch_length
+    )
 ```
 
 ### Modified `is_head_weak`
@@ -292,13 +322,15 @@ def calculate_committee_fraction(state: BeaconState, committee_percent: Uint64) 
 def is_head_weak(store: Store, head_root: Root) -> bool:
     # Calculate weight threshold for weak head
     justified_state = store.checkpoint_states[store.justified_checkpoint]
-    reorg_threshold = calculate_committee_fraction(justified_state, REORG_HEAD_WEIGHT_THRESHOLD)
-
-    # Compute head weight including equivocations
     head_state = store.block_states[head_root]
     head_block = store.blocks[head_root]
     # [Modified in DynamicFinality]
     epoch = get_current_epoch(head_state)
+    reorg_threshold = calculate_committee_fraction(
+        justified_state, REORG_HEAD_WEIGHT_THRESHOLD, get_epoch_length(head_state, epoch)
+    )
+
+    # Compute head weight including equivocations
     # [Modified in Gloas:EIP7732]
     head_node = ForkChoiceNode(root=head_root, payload_status=PAYLOAD_STATUS_PENDING)
     head_weight = get_attestation_score(store, head_node, justified_state)
@@ -315,6 +347,36 @@ def is_head_weak(store: Store, head_root: Root) -> bool:
     return head_weight < reorg_threshold
 ```
 
+### Modified `is_parent_strong`
+
+```python
+def is_parent_strong(store: Store, root: Root) -> bool:
+    justified_state = store.checkpoint_states[store.justified_checkpoint]
+    parent_root = store.blocks[root].parent_root
+    # [Modified in DynamicFinality]
+    justified_epoch = get_current_epoch(justified_state)
+    eligible_indices = {
+        index
+        for index in get_active_validator_indices(justified_state, justified_epoch)
+        if not justified_state.validators[index].slashed
+    }
+    committee_indices: set[ValidatorIndex] = set()
+    for block_root in (parent_root, root):
+        block = store.blocks[block_root]
+        state = store.block_states[block_root]
+        epoch = get_current_epoch(state)
+        for index in range(get_committee_count_per_slot(state, epoch)):
+            committee_indices.update(get_beacon_committee(state, block.slot, CommitteeIndex(index)))
+    two_slot_balance = get_total_balance(
+        justified_state, committee_indices.intersection(eligible_indices)
+    )
+    parent_threshold = (two_slot_balance * REORG_PARENT_WEIGHT_THRESHOLD) // 200
+    # [Modified in Gloas:EIP7732]
+    parent_node = ForkChoiceNode(root=parent_root, payload_status=PAYLOAD_STATUS_PENDING)
+    parent_weight = get_attestation_score(store, parent_node, justified_state)
+    return parent_weight > parent_threshold
+```
+
 ### Modified `is_finalization_ok`
 
 ```python
@@ -322,7 +384,10 @@ def is_finalization_ok(store: Store, root: Root, slot: Slot) -> bool:
     # [Modified in DynamicFinality]
     epoch = get_branch_epoch_at_slot(store, root, slot)
     epochs_since_finalization = saturating_sub(epoch, store.finalized_checkpoint.epoch)
-    return epochs_since_finalization <= REORG_MAX_EPOCHS_SINCE_FINALIZATION
+    if epochs_since_finalization <= REORG_MAX_EPOCHS_SINCE_FINALIZATION:
+        return True
+    slots_since_finalization = saturating_sub(slot, get_finalized_checkpoint_slot(store))
+    return slots_since_finalization <= Slot(REORG_MAX_EPOCHS_SINCE_FINALIZATION) * SLOTS_PER_EPOCH
 ```
 
 ### Modified `get_proposer_head`
@@ -331,6 +396,9 @@ def is_finalization_ok(store: Store, root: Root, slot: Slot) -> bool:
 def get_proposer_head(store: Store, head_node: ForkChoiceNode, slot: Slot) -> ForkChoiceNode:
     head_block = store.blocks[head_node.root]
     parent_root = head_block.parent_root
+    # [New in DynamicFinality]
+    if parent_root not in store.blocks:
+        return head_node
     parent_block = store.blocks[parent_root]
     # [Modified in Gloas:EIP7732]
     parent_payload_status = get_parent_payload_status(store, head_block)
@@ -421,11 +489,34 @@ def update_proposer_boost_root(store: Store, head: Root, root: Root) -> None:
         store.proposer_boost_root = root
 ```
 
+### Modified `update_checkpoints`
+
+```python
+def update_checkpoints(
+    store: Store, justified_checkpoint: Checkpoint, finalized_checkpoint: Checkpoint
+) -> None:
+    """
+    Update checkpoints in store if necessary
+    """
+    # Update justified checkpoint
+    if justified_checkpoint.epoch > store.justified_checkpoint.epoch:
+        store.justified_checkpoint = justified_checkpoint
+        # [New in DynamicFinality]
+        store_target_checkpoint_state(store, justified_checkpoint)
+
+    # Update finalized checkpoint
+    if finalized_checkpoint.epoch > store.finalized_checkpoint.epoch:
+        store.finalized_checkpoint = finalized_checkpoint
+```
+
 ### Modified `compute_pulled_up_tip`
 
 ```python
 def compute_pulled_up_tip(store: Store, block_root: Root) -> None:
     state = store.block_states[block_root].copy()
+    # [New in DynamicFinality]
+    if state.slot == get_epoch_start_slot(state, get_current_epoch(state)):
+        state.current_epoch_checkpoint_root = block_root
     process_justification_and_finalization(state)
     justified = state.current_justified_checkpoint
     finalized = state.finalized_checkpoint
@@ -451,12 +542,26 @@ def on_tick_per_slot(store: Store, time_ms: Uint64) -> None:
         store.proposer_boost_root = Root()
 
     # [Modified in DynamicFinality]
-    for root in sorted(store.pending_checkpoint_updates):
-        boundary, justified, finalized = store.pending_checkpoint_updates[root]
-        if boundary <= current_slot:
-            if is_after_finalized_checkpoint(store, root):
-                update_checkpoints(store, justified, finalized)
-            del store.pending_checkpoint_updates[root]
+    ready_roots = [
+        root
+        for root in sorted(store.pending_checkpoint_updates)
+        if store.pending_checkpoint_updates[root][0] <= current_slot
+    ]
+    for root in sorted(
+        ready_roots, key=lambda root: (store.pending_checkpoint_updates[root][2].epoch, root)
+    ):
+        _, justified, finalized = store.pending_checkpoint_updates[root]
+        if finalized.epoch > store.finalized_checkpoint.epoch and is_after_finalized_checkpoint(
+            store, root
+        ):
+            update_checkpoints(store, justified, finalized)
+            if not is_after_finalized_checkpoint(store, store.justified_checkpoint.root):
+                store.justified_checkpoint = justified
+                store_target_checkpoint_state(store, justified)
+    for root in ready_roots:
+        _, justified, finalized = store.pending_checkpoint_updates.pop(root)
+        if is_after_finalized_checkpoint(store, root):
+            update_checkpoints(store, justified, finalized)
 ```
 
 ### Modified `validate_target_epoch_against_current_time`

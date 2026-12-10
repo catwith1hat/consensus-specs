@@ -15,7 +15,6 @@ from eth_consensus_specs.utils import bls
 from .exceptions import SkippedTest
 from .helpers.constants import (
     ALL_PHASES,
-    ALLOWED_TEST_RUNNER_FORKS,
     ALTAIR,
     BELLATRIX,
     CAPELLA,
@@ -705,13 +704,13 @@ with_bellatrix_and_later = with_all_phases_from(BELLATRIX)
 with_capella_and_later = with_all_phases_from(CAPELLA)
 with_deneb_and_later = with_all_phases_from(DENEB)
 with_electra_and_later = with_all_phases_from(ELECTRA)
-with_fulu_and_later = with_all_phases_from(FULU, all_phases=ALLOWED_TEST_RUNNER_FORKS)
-with_gloas_and_later = with_all_phases_from(GLOAS, all_phases=ALLOWED_TEST_RUNNER_FORKS)
-with_heze_and_later = with_all_phases_from(HEZE, all_phases=ALLOWED_TEST_RUNNER_FORKS)
-with_eip7805_and_later = with_all_phases_from(EIP7805, all_phases=ALLOWED_TEST_RUNNER_FORKS)
-with_eip8025_and_later = with_all_phases_from(EIP8025, all_phases=ALLOWED_TEST_RUNNER_FORKS)
-with_eip8148_and_later = with_all_phases_from(EIP8148, all_phases=ALLOWED_TEST_RUNNER_FORKS)
-with_eip8205_and_later = with_all_phases_from(EIP8205, all_phases=ALLOWED_TEST_RUNNER_FORKS)
+with_fulu_and_later = with_all_phases_from(FULU)
+with_gloas_and_later = with_all_phases_from(GLOAS)
+with_heze_and_later = with_all_phases_from(HEZE)
+with_eip7805_and_later = with_all_phases_from(EIP7805)
+with_eip8025_and_later = with_all_phases_from(EIP8025)
+with_eip8148_and_later = with_all_phases_from(EIP8148)
+with_eip8205_and_later = with_all_phases_from(EIP8205)
 
 with_bellatrix_only = with_phases([BELLATRIX])
 with_electra_only = with_phases([ELECTRA])

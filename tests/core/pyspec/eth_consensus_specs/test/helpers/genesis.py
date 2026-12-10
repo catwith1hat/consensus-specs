@@ -13,6 +13,7 @@ from eth_consensus_specs.test.helpers.forks import (
     is_post_altair,
     is_post_bellatrix,
     is_post_deneb,
+    is_post_dynamic_finality,
     is_post_electra,
     is_post_fulu,
     is_post_gloas,
@@ -164,6 +165,14 @@ def create_genesis_state(spec, validator_balances, activation_threshold, builder
     # Set genesis validators root for domain separation and chain versioning
     state.genesis_validators_root = spec.hash_tree_root(state.validators)
 
+    if is_post_dynamic_finality(spec):
+        state.epoch_start_slots = spec.EpochStartSlots(
+            data=[
+                spec.GENESIS_SLOT,
+                spec.GENESIS_SLOT + spec.compute_epoch_length(state, spec.GENESIS_EPOCH),
+            ]
+        )
+
     if is_post_altair(spec):
         # Fill in sync committees
         # Note: A duplicate committee is assigned for the current and next committee at genesis
@@ -222,8 +231,14 @@ def create_genesis_state(spec, validator_balances, activation_threshold, builder
             data=[0b1 for _ in range(spec.SLOTS_PER_HISTORICAL_ROOT)]
         )
         state.payload_expected_withdrawals = spec.Withdrawals()
+        payment_slots = (
+            spec.get_previous_epoch_length(state)
+            + spec.get_epoch_length(state, spec.get_current_epoch(state))
+            if is_post_dynamic_finality(spec)
+            else 2 * spec.SLOTS_PER_EPOCH
+        )
         state.builder_pending_payments = spec.BuilderPendingPayments(
-            data=[spec.BuilderPendingPayment() for _ in range(2 * spec.SLOTS_PER_EPOCH)]
+            data=[spec.BuilderPendingPayment() for _ in range(payment_slots)]
         )
         state.builder_pending_withdrawals = spec.BuilderPendingWithdrawals()
         state.ptc_window = initialize_ptc_window(spec, state)

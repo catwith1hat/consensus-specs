@@ -3,6 +3,7 @@ from .constants import (
     BELLATRIX,
     CAPELLA,
     DENEB,
+    DYNAMIC_FINALITY,
     EIP7805,
     EIP8025,
     EIP8148,
@@ -62,6 +63,10 @@ def is_post_gloas(spec):
 
 def is_post_heze(spec):
     return is_post_fork(spec.fork, HEZE)
+
+
+def is_post_dynamic_finality(spec):
+    return is_post_fork(spec.fork, DYNAMIC_FINALITY)
 
 
 def is_post_eip7805(spec):
