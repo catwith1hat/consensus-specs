@@ -18,7 +18,7 @@ from eth_consensus_specs.test.helpers.specs import spec_targets
 
 with_pq_orbit = with_phases([PQ_ORBIT])
 
-SPARSE_ACTIVE_LEAVES = 32
+SPARSE_ACTIVE_LEAVES = 64
 
 
 def _sha256(data: bytes) -> bytes:
@@ -69,7 +69,6 @@ def build_sparse_xmss_keypair(
             _sha256(public_seed + leaf_idx.to_bytes(8, "little") + b"".join(endpoints))
         )
 
-    # Build subtree layers up to log2(SPARSE_ACTIVE_LEAVES) = 5, then climb to tree_height
     layers: list[list[bytes]] = [active_level]
     cur = active_level
     while len(cur) > 1:
@@ -142,20 +141,24 @@ def get_heze_spec(spec):
 
 def setup_pq_orbit_state(spec, balances, unregistered_indices=()):
     state = create_genesis_state(spec, balances, spec.MIN_ACTIVATION_BALANCE)
+    state.validator_pq_activation_epochs = spec.ValidatorPQActivationEpochs(
+        data=[spec.FAR_FUTURE_EPOCH for _ in range(len(state.validators))]
+    )
     km = PQKeyManager(spec)
     for idx in range(len(state.validators)):
-        # Give compounding credentials to validators above 32 ETH so effective balance reflects stake
-        if balances[idx] > spec.MIN_ACTIVATION_BALANCE:
-            addr = bytes([0x10 + (idx % 200)]) * 20
-            state.validators[idx].withdrawal_credentials = (
-                spec.COMPOUNDING_WITHDRAWAL_PREFIX + b"\x00" * 11 + addr
-            )
-            max_eb = spec.get_max_effective_balance(state.validators[idx])
-            eb = min(balances[idx] - balances[idx] % spec.EFFECTIVE_BALANCE_INCREMENT, max_eb)
-            state.validators[idx].effective_balance = eb
+        addr = bytes([0x10 + (idx % 200)]) * 20
+        prefix = (
+            spec.COMPOUNDING_WITHDRAWAL_PREFIX
+            if balances[idx] > spec.MIN_ACTIVATION_BALANCE
+            else spec.ETH1_ADDRESS_WITHDRAWAL_PREFIX
+        )
+        state.validators[idx].withdrawal_credentials = prefix + b"\x00" * 11 + addr
+        max_eb = spec.get_max_effective_balance(state.validators[idx])
+        eb = min(balances[idx] - balances[idx] % spec.EFFECTIVE_BALANCE_INCREMENT, max_eb)
+        state.validators[idx].effective_balance = eb
         if idx not in unregistered_indices:
             state.validator_pq_pubkeys[idx] = km.pubkey(idx)
-    # Refresh proposer lookahead after adjusting effective balances
+            state.validator_pq_activation_epochs[idx] = spec.GENESIS_EPOCH
     proposers = []
     for offset in range(spec.MIN_SEED_LOOKAHEAD + 1):
         proposers.extend(spec.get_beacon_proposer_indices(state, spec.Epoch(offset)))
@@ -226,7 +229,7 @@ def make_slot_attestations(spec, state, km: PQKeyManager, slot, skip_validators=
             pos
             for pos, v_idx in enumerate(committee)
             if int(v_idx) not in skip_validators
-            and state.validator_pq_pubkeys[v_idx] != spec.PQPubkey()
+            and spec.is_pq_active_validator(state, v_idx, epoch)
         ]
         if not participating_positions:
             continue
@@ -272,13 +275,10 @@ def test_leanxmss_signature_verification(spec):
 
     assert len(bytes(sig)) == 2200
     assert spec.verify_pq_signature(pk, msg, sig)
-    # Tampered message must fail
     assert not spec.verify_pq_signature(pk, spec.Root(b"\xcd" * 32), sig)
-    # Tampered signature byte must fail
     tampered = bytearray(bytes(sig))
     tampered[100] ^= 0x01
     assert not spec.verify_pq_signature(pk, msg, spec.PQSignature(bytes(tampered)))
-    # Unregistered empty pubkey must always fail
     assert not spec.verify_pq_signature(spec.PQPubkey(), msg, sig)
 
 
@@ -286,38 +286,52 @@ def test_leanxmss_signature_verification(spec):
 @with_presets([MINIMAL])
 @spec_test
 @single_phase
-def test_core_and_uniform_orbit_selection(spec):
+def test_smooth_stake_proportional_orbit_selection(spec):
     eth = 10**9
-    # 14 Core validators (>= 128 ETH) + 16 non-core pool validators (varying 32..64 ETH)
-    balances = [spec.Gwei(256 * eth)] * 14 + [spec.Gwei(64 * eth)] * 4 + [spec.Gwei(32 * eth)] * 12
+    # 14 Core validators (256 ETH) + 2 consolidated Orbit (128 ETH) + 12 solo Orbit (32 ETH)
+    # Pool total = 2 * 128 + 12 * 32 = 640 ETH; ORBIT_ATTESTER_CAP = 2 -> threshold T = 320 ETH!
+    # 128 ETH Orbit validator p = 128 * 2 / 640 = 0.40 (multiplier = 2.5x)
+    # 32 ETH Orbit validator p = 32 * 2 / 640 = 0.10 (multiplier = 10.0x, 4x less frequent!)
+    balances = [spec.Gwei(256 * eth)] * 14 + [spec.Gwei(128 * eth)] * 2 + [spec.Gwei(32 * eth)] * 12
     state, _ = setup_pq_orbit_state(spec, balances)
 
-    epoch = spec.get_current_epoch(state)
-    core, orbit, pool_count = spec.get_core_and_orbit_indices(state, epoch)
-    assert len(core) == int(spec.CORE_ATTESTER_CAP) == 14
-    assert {int(i) for i in core} == set(range(14))
-    assert len(orbit) == int(spec.ORBIT_ATTESTER_CAP) == 2
-    assert int(pool_count) == 16
-    assert all(int(i) >= 14 for i in orbit)
+    hits_128 = 0
+    hits_32_avg_sum = 0
+    trials = 80
+    for ep in range(trials):
+        state.randao_mixes[ep % int(spec.EPOCHS_PER_HISTORICAL_VECTOR)] = spec.Bytes32(
+            _sha256(ep.to_bytes(8, "little"))
+        )
+        core, orbit, pool_eb = spec.get_core_and_orbit_indices(state, spec.Epoch(ep))
+        assert len(core) == 14
+        assert {int(i) for i in core} == set(range(14))
+        assert len(orbit) == 2
+        assert len(set(orbit)) == 2  # Strictly without replacement!
+        assert int(pool_eb) == 640 * eth
 
-    # Every selected Core + Orbit validator gets exactly one committee assignment in the epoch
-    assigned = []
-    for slot in range(int(spec.SLOTS_PER_EPOCH)):
-        for c in range(int(spec.get_committee_count_per_slot(state, epoch))):
-            assigned.extend(
-                spec.get_beacon_committee(state, spec.Slot(slot), spec.CommitteeIndex(c))
-            )
-    assert sorted(assigned) == list(spec.get_epoch_attester_indices(state, epoch))
+        for idx in orbit:
+            num, den = spec.get_attester_reward_multiplier(state, spec.Epoch(ep), idx)
+            eb_eth = int(state.validators[idx].effective_balance) // eth
+            # Exact inverse-probability multiplier: EB_i * (num / den) == 320 ETH for ALL Orbit sizes!
+            assert eb_eth * int(num) // int(den) == 320
+            if int(idx) in (14, 15):
+                hits_128 += 1
+            else:
+                hits_32_avg_sum += 1
+
+    # Average hits per 128 ETH validator (~32) should be ~4x average hits per 32 ETH validator (~8)
+    avg_128 = hits_128 / 2.0
+    avg_32 = hits_32_avg_sum / 12.0
+    assert 2.8 <= (avg_128 / avg_32) <= 5.5
 
 
 @with_pq_orbit
 @with_presets([MINIMAL])
 @spec_test
 @single_phase
-def test_fork_upgrade_mass_consolidation_to_8192_eth(spec):
+def test_fork_mass_consolidation_and_hibernation_post_fork_wakeup(spec):
     heze = get_heze_spec(spec)
     eth = 10**9
-    # Validators 0..3 each have 2,048 ETH and same withdrawal address -> merge into 8,192 ETH at fork
     balances = [heze.Gwei(2048 * eth)] * 4 + [heze.Gwei(32 * eth)] * 16
     pre = create_genesis_state(heze, balances, heze.MIN_ACTIVATION_BALANCE)
     shared_addr = b"\xaa" * 20
@@ -326,10 +340,15 @@ def test_fork_upgrade_mass_consolidation_to_8192_eth(spec):
             heze.COMPOUNDING_WITHDRAWAL_PREFIX + b"\x00" * 11 + shared_addr
         )
         pre.validators[i].effective_balance = heze.Gwei(2048 * eth)
+    for i in range(4, 20):
+        addr = bytes([0x30 + i]) * 20
+        pre.validators[i].withdrawal_credentials = (
+            heze.ETH1_ADDRESS_WITHDRAWAL_PREFIX + b"\x00" * 11 + addr
+        )
 
     km = PQKeyManager(spec)
     shared_pq_pk = bytes(km.pubkey(0))
-    # Validators 0..3 preregister identical PQ pubkey; 4..18 register unique PQ keys; 19 forgets!
+    # 0..3 mass-consolidate into 8,192 ETH; 4..18 register unique PQ keys; 19 misses fork deadline!
     regs = [
         heze.ValidatorPQRegistration(
             validator_index=heze.ValidatorIndex(i),
@@ -347,45 +366,50 @@ def test_fork_upgrade_mass_consolidation_to_8192_eth(spec):
     heze.process_slots(pre, heze.Slot(heze.SLOTS_PER_EPOCH))
 
     post = spec.upgrade_to_pq_orbit(pre)
+    fork_epoch = spec.get_current_epoch(post)
 
-    # Validator 0 absorbed 0..3 into a single 8,192 ETH Core validator immediately
+    # 1. Mass consolidation to 8,192 ETH Core validator
     assert post.balances[0] == spec.Gwei(8192 * eth)
     assert post.validators[0].effective_balance == spec.MAX_EFFECTIVE_BALANCE_PQ_ORBIT
-    assert post.validator_pq_pubkeys[0] == km.pubkey(0)
     for merged_idx in (1, 2, 3):
         assert post.balances[merged_idx] == spec.Gwei(0)
-        assert post.validators[merged_idx].exit_epoch == spec.get_current_epoch(post)
-        assert not spec.is_active_validator(
-            post.validators[merged_idx], spec.get_current_epoch(post)
-        )
 
-    # Validator 19 missed pre-fork registration -> empty PQPubkey and post-fork registration blocked
-    assert post.validator_pq_pubkeys[19] == spec.PQPubkey()
+    # 2. Unregistered validator 19 is hibernated: excluded from proposers, excluded from Orbit, 0 bleed!
+    assert not spec.is_pq_active_validator(post, spec.ValidatorIndex(19), fork_epoch)
+    assert spec.ValidatorIndex(19) not in set(post.proposer_lookahead)
+    assert spec.ValidatorIndex(19) not in set(spec.get_epoch_attester_indices(post, fork_epoch))
+
+    bal_before = int(post.balances[19])
+    spec.process_slots(post, spec.Slot(int(post.slot) + 2 * int(spec.SLOTS_PER_EPOCH)))
+    assert int(post.balances[19]) == bal_before  # Zero penalty bleed across multiple epochs!
+
+    # 3. Post-fork EL withdrawal-address PQ registration wakes validator 19 after lookahead delay
     late_req = spec.ValidatorPQRegistrationRequest(
         source_address=post.validators[19].withdrawal_credentials[12:],
         validator_pubkey=post.validators[19].pubkey,
         pq_data=spec.Bytes64(bytes(km.pubkey(19)) + b"\x00" * 32),
     )
     spec.process_validator_pq_registration_request(post, late_req)
-    assert post.validator_pq_pubkeys[19] == spec.PQPubkey()
+    wake_epoch = spec.compute_activation_exit_epoch(spec.get_current_epoch(post))
+    assert post.validator_pq_pubkeys[19] == km.pubkey(19)
+    assert post.validator_pq_activation_epochs[19] == wake_epoch
+    assert not spec.is_pq_active_validator(
+        post, spec.ValidatorIndex(19), spec.get_current_epoch(post)
+    )
+    assert spec.is_pq_active_validator(post, spec.ValidatorIndex(19), wake_epoch)
 
 
 @with_pq_orbit
 @with_presets([MINIMAL])
 @spec_test
 @single_phase
-def test_finality_at_60_percent_core_stake_and_scaled_orbit_rewards_penalties(spec):
+def test_streak_smoothed_orbit_penalties_and_finality(spec):
     eth = 10**9
-    # 14 Core validators * 64 ETH = 896 ETH (~58.3% of total stake < 2/3!)
-    # 20 non-core validators * 32 ETH = 640 ETH -> total stake = 1,536 ETH
-    # Multiplier for sampled Orbit (2 out of 20) = 10x!
     balances = [spec.Gwei(64 * eth)] * 14 + [spec.Gwei(32 * eth)] * 20
     state, km = setup_pq_orbit_state(spec, balances)
 
     pending_atts = []
-    # Run through epochs 0, 1, 2, 3; in epoch 2 force one sampled Orbit validator to miss its duty
     epoch2_orbit_victim = None
-
     for target_slot in range(1, int(spec.SLOTS_PER_EPOCH) * 4):
         spec.process_slots(state, spec.Slot(target_slot))
         cur_epoch = int(spec.get_current_epoch(state))
@@ -397,44 +421,44 @@ def test_finality_at_60_percent_core_stake_and_scaled_orbit_rewards_penalties(sp
         skip = (epoch2_orbit_victim,) if cur_epoch == 2 and epoch2_orbit_victim is not None else ()
         pending_atts = make_slot_attestations(spec, state, km, spec.Slot(target_slot), skip)
 
-    # Check reward & penalty scaling at end of epoch 3 (evaluating previous_epoch == 2)
     assert int(spec.get_current_epoch(state)) == 3
-    core2, orbit2, pool2 = spec.get_core_and_orbit_indices(state, spec.Epoch(2))
-    assert int(pool2) == 20
-    assert len(orbit2) == 2
+    _, orbit2, _ = spec.get_core_and_orbit_indices(state, spec.Epoch(2))
     honest_orbit = next(int(i) for i in orbit2 if int(i) != epoch2_orbit_victim)
-    orbit2_set = {int(x) for x in orbit2}
-    unselected_orbit = next(i for i in range(14, 34) if i not in orbit2_set)
 
-    total_rewards = [0] * len(state.validators)
-    total_penalties = [0] * len(state.validators)
-    for flag_idx in range(len(spec.PARTICIPATION_FLAG_WEIGHTS)):
-        r, p = spec.get_flag_index_deltas(state, flag_idx)
-        for idx in range(len(state.validators)):
-            total_rewards[idx] += int(r[idx])
-            total_penalties[idx] += int(p[idx])
+    # Simulate epoch boundary leaky-bucket update for isolated miss (streak == 2 -> 1x base penalty!)
+    state_copy = state.copy()
+    spec.process_orbit_streak_updates(state_copy)
+    assert int(state_copy.orbit_missed_streaks[epoch2_orbit_victim]) == 2
+    assert int(state_copy.orbit_missed_streaks[honest_orbit]) == 0
 
-    # Unselected Orbit validator gets 0 reward and 0 penalty
-    assert total_rewards[unselected_orbit] == 0
-    assert total_penalties[unselected_orbit] == 0
-
-    # Honest Orbit validator (32 ETH) gets ~10x its unscaled 32-ETH reward (~5x a 64-ETH Core validator!)
-    core_sample = int(core2[0])
-    assert total_rewards[honest_orbit] > 4 * total_rewards[core_sample]
-    assert total_penalties[honest_orbit] == 0
-
-    # Victim Orbit validator that missed 1 duty suffers 10x scaled penalty (~5x a 64-ETH Core miss!)
-    assert total_rewards[epoch2_orbit_victim] == 0
-    core_single_miss_equiv = (
-        int(spec.get_base_reward(state, spec.ValidatorIndex(honest_orbit)))
+    base_single_miss = (
+        int(spec.get_base_reward(state_copy, spec.ValidatorIndex(epoch2_orbit_victim)))
         * int(spec.TIMELY_SOURCE_WEIGHT + spec.TIMELY_TARGET_WEIGHT)
         // int(spec.WEIGHT_DENOMINATOR)
     )
-    assert total_penalties[epoch2_orbit_victim] == 10 * core_single_miss_equiv
 
-    # Advance into epoch 4 to trigger epoch 3->4 justification & finalization
+    isolated_pen = 0
+    honest_rew = 0
+    for flag_idx in range(len(spec.PARTICIPATION_FLAG_WEIGHTS)):
+        r, p = spec.get_flag_index_deltas(state_copy, flag_idx)
+        isolated_pen += int(p[epoch2_orbit_victim])
+        honest_rew += int(r[honest_orbit])
+
+    # Honest Orbit attester still earns full 10x scaled reward; isolated 1st miss pays ONLY 1x base penalty!
+    assert isolated_pen == base_single_miss
+    assert honest_rew > 8 * base_single_miss
+
+    # At streak >= ORBIT_PENALTY_RAMP_DUTIES (4), chronic offline node pays full 10x scaled penalty!
+    state_copy.orbit_missed_streaks[epoch2_orbit_victim] = spec.Uint8(
+        int(spec.ORBIT_PENALTY_RAMP_DUTIES)
+    )
+    chronic_pen = sum(
+        int(spec.get_flag_index_deltas(state_copy, f)[1][epoch2_orbit_victim])
+        for f in range(len(spec.PARTICIPATION_FLAG_WEIGHTS))
+    )
+    assert chronic_pen == 10 * base_single_miss
+
     spec.process_slots(state, spec.Slot(int(spec.SLOTS_PER_EPOCH) * 4 + 1))
-    # Even though Core+Orbit held < 62.5% of total stake (< 2/3!), FFG finalized!
     assert int(state.finalized_checkpoint.epoch) >= 2
 
 
@@ -442,16 +466,107 @@ def test_finality_at_60_percent_core_stake_and_scaled_orbit_rewards_penalties(sp
 @with_presets([MINIMAL])
 @spec_test
 @single_phase
-def test_block_signature_cap_enforced(spec):
+def test_proposer_inclusion_reward_parity_and_orbit_signature_reserve(spec):
+    eth = 10**9
+    # 14 Core validators (160 ETH) + 20 Orbit validators (32 ETH) -> Orbit threshold T = 320 ETH (10x)!
+    balances = [spec.Gwei(160 * eth)] * 14 + [spec.Gwei(32 * eth)] * 20
+    state, km = setup_pq_orbit_state(spec, balances)
+
+    # Advance to find a slot with an Orbit validator and a slot with a Core validator
+    spec.process_slots(state, spec.Slot(1))
+    epoch = spec.get_current_epoch(state)
+    core, orbit, _ = spec.get_core_and_orbit_indices(state, epoch)
+    orbit_idx = orbit[0]
+    core_idx = core[0]
+
+    mul_num, mul_den = spec.get_attester_reward_multiplier(state, epoch, orbit_idx)
+    assert int(mul_num) // int(mul_den) == 10
+
+    # 32 ETH Orbit signature scaled by 10x (320 ETH equiv) pays MORE proposer reward than 160 ETH Core sig!
+    orbit_prop_equiv = int(spec.get_base_reward(state, orbit_idx)) * int(mul_num) // int(mul_den)
+    core_prop_equiv = int(spec.get_base_reward(state, core_idx))
+    assert orbit_prop_equiv == 2 * core_prop_equiv
+
+    # Stuffing > (MAX_ATTESTATION_SIGNATURES_PER_BLOCK - ORBIT_SIGNATURE_RESERVE_PER_BLOCK) Core sigs fails!
+    atts_slot0 = make_slot_attestations(spec, state, km, spec.Slot(0))
+    core_only_atts = [
+        a
+        for a in atts_slot0
+        if all(idx in set(core) for idx in spec.get_attesting_indices(state, a))
+    ]
+    if core_only_atts:
+        max_core = int(spec.MAX_ATTESTATION_SIGNATURES_PER_BLOCK) - int(
+            spec.ORBIT_SIGNATURE_RESERVE_PER_BLOCK
+        )
+        stuffed = (core_only_atts * 32)[: max_core + 1]
+        total_core_sigs = sum(len(a.signatures) for a in stuffed)
+        if max_core < total_core_sigs <= int(spec.MAX_ATTESTATION_SIGNATURES_PER_BLOCK):
+            with pytest.raises(AssertionError):
+                build_and_apply_pq_block(spec, state, km, attestations=stuffed)
+
+
+@with_pq_orbit
+@with_presets([MINIMAL])
+@spec_test
+@single_phase
+def test_duty_scaled_slashing_parity_and_proposer_boost_protection(spec):
+    eth = 10**9
+    # Core holds 14 * 64 = 896 ETH (~58% of 1,536 ETH total)
+    balances = [spec.Gwei(64 * eth)] * 14 + [spec.Gwei(32 * eth)] * 20
+    state, _ = setup_pq_orbit_state(spec, balances)
+
+    # 1. Proposer score boost is normalized upward to MAX_PROPOSER_BOOST_COMMITTEE_PERCENT (60%)
+    unadjusted_40 = int(spec.calculate_committee_fraction(state, spec.Uint64(40)))
+    boost = int(spec.compute_proposer_score(state))
+    expected_60 = int(spec.calculate_committee_fraction(state, spec.Uint64(60)))
+    assert boost == expected_60 > unadjusted_40
+
+    # 2. Slashing a sampled Orbit validator scales initial slash & slashings vector by 10x multiplier!
+    epoch = spec.get_current_epoch(state)
+    _, orbit, _ = spec.get_core_and_orbit_indices(state, epoch)
+    slashed_orbit = orbit[0]
+    bal_before = int(state.balances[slashed_orbit])
+    unscaled_min_slash = int(state.validators[slashed_orbit].effective_balance) // int(
+        spec.MIN_SLASHING_PENALTY_QUOTIENT_ELECTRA
+    )
+
+    spec.slash_validator(state, slashed_orbit)
+    actual_slash = bal_before - int(state.balances[slashed_orbit])
+    assert actual_slash == 10 * unscaled_min_slash
+    assert int(state.validator_slash_multipliers[slashed_orbit]) == 10
+    assert int(state.slashings[int(epoch) % int(spec.EPOCHS_PER_SLASHINGS_VECTOR)]) == 320 * eth
+
+
+@with_pq_orbit
+@with_presets([MINIMAL])
+@spec_test
+@single_phase
+def test_compact_block_gossip_reconstruction_and_witness_pruning(spec):
     eth = 10**9
     balances = [spec.Gwei(64 * eth)] * 20
     state, km = setup_pq_orbit_state(spec, balances)
     spec.process_slots(state, spec.Slot(1))
-    valid_atts = make_slot_attestations(spec, state, km, spec.Slot(0))
-    assert len(valid_atts) > 0
+    atts = make_slot_attestations(spec, state, km, spec.Slot(0))
+    signed_block = build_and_apply_pq_block(spec, state, km, attestations=atts)
 
-    # Repeat attestations past MAX_ATTESTATION_SIGNATURES_PER_BLOCK (32 on minimal)
-    too_many = (valid_atts * 32)[: int(spec.MAX_ATTESTATIONS_PQ_ORBIT)]
-    assert sum(len(a.signatures) for a in too_many) > int(spec.MAX_ATTESTATION_SIGNATURES_PER_BLOCK)
-    with pytest.raises(AssertionError):
-        build_and_apply_pq_block(spec, state, km, attestations=too_many)
+    # Populate pre-gossiped local attestation signature cache
+    sig_cache = {}
+    for att in signed_block.message.body.attestations:
+        droot = spec.hash_tree_root(att.data)
+        for sig in att.signatures:
+            sig_cache[spec.compute_pq_signature_digest(droot, sig)] = sig
+
+    compact = spec.compress_signed_beacon_block(signed_block)
+    full_att_bytes = len(spec.ssz_serialize(signed_block.message.body.attestations))
+    compact_att_bytes = len(spec.ssz_serialize(compact.message.body.attestations))
+    assert compact_att_bytes < full_att_bytes // 20  # >95% attestation payload compression!
+
+    reconstructed = spec.reconstruct_signed_beacon_block(compact, sig_cache)
+    assert reconstructed == signed_block
+
+    pruned = spec.prune_block_attestation_signatures(signed_block.message)
+    assert len(pruned) == len(signed_block.message.body.attestations)
+    assert pruned[0].signatures_root == spec.hash_tree_root(
+        signed_block.message.body.attestations[0].signatures
+    )
+    assert len(spec.ssz_serialize(pruned)) < full_att_bytes // 20

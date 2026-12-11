@@ -10,10 +10,13 @@
   - [New `PQSignature`](#new-pqsignature)
   - [New `PQAttestationSignatures`](#new-pqattestationsignatures)
   - [New `ValidatorPQPubkeys`](#new-validatorpqpubkeys)
+  - [New `ValidatorPQActivationEpochs`](#new-validatorpqactivationepochs)
+  - [New `OrbitMissedStreaks`](#new-orbitmissedstreaks)
+  - [New `ValidatorSlashMultipliers`](#new-validatorslashmultipliers)
   - [Modified `Attestations`](#modified-attestations)
 - [Presets](#presets)
   - [Gwei values](#gwei-values)
-  - [Attester selection](#attester-selection)
+  - [Attester selection and solo-friendly protections](#attester-selection-and-solo-friendly-protections)
   - [Post-quantum cryptography](#post-quantum-cryptography)
   - [Max operations per block](#max-operations-per-block)
 - [Containers](#containers)
@@ -28,12 +31,17 @@
     - [New `compute_pq_wots_digits`](#new-compute_pq_wots_digits)
     - [New `compute_pq_wots_chain`](#new-compute_pq_wots_chain)
     - [New `verify_pq_signature`](#new-verify_pq_signature)
+  - [Predicates](#predicates)
+    - [New `is_pq_active_validator`](#new-is_pq_active_validator)
   - [Misc](#misc)
     - [Modified `get_max_effective_balance`](#modified-get_max_effective_balance)
   - [Beacon state accessors](#beacon-state-accessors)
+    - [New `get_pq_active_validator_indices`](#new-get_pq_active_validator_indices)
+    - [Modified `get_beacon_proposer_indices`](#modified-get_beacon_proposer_indices)
     - [New `get_core_and_orbit_indices`](#new-get_core_and_orbit_indices)
     - [New `get_epoch_attester_indices`](#new-get_epoch_attester_indices)
-    - [New `get_orbit_reward_multiplier_fraction`](#new-get_orbit_reward_multiplier_fraction)
+    - [New `get_attester_reward_multiplier`](#new-get_attester_reward_multiplier)
+    - [New `get_orbit_penalty_multiplier`](#new-get_orbit_penalty_multiplier)
     - [Modified `get_committee_count_per_slot`](#modified-get_committee_count_per_slot)
     - [Modified `get_beacon_committee`](#modified-get_beacon_committee)
     - [Modified `get_indexed_attestation`](#modified-get_indexed_attestation)
@@ -43,11 +51,15 @@
     - [Modified `get_inactivity_penalty_deltas`](#modified-get_inactivity_penalty_deltas)
   - [Beacon state mutators](#beacon-state-mutators)
     - [Modified `add_validator_to_registry`](#modified-add_validator_to_registry)
+    - [Modified `slash_validator`](#modified-slash_validator)
 - [Beacon chain state transition function](#beacon-chain-state-transition-function)
   - [Epoch processing](#epoch-processing)
+    - [Modified `process_epoch`](#modified-process_epoch)
     - [Modified `process_justification_and_finalization`](#modified-process_justification_and_finalization)
     - [New `weigh_justification_and_finalization_pq_orbit`](#new-weigh_justification_and_finalization_pq_orbit)
+    - [New `process_orbit_streak_updates`](#new-process_orbit_streak_updates)
     - [Modified `process_inactivity_updates`](#modified-process_inactivity_updates)
+    - [Modified `process_slashings`](#modified-process_slashings)
   - [Block processing](#block-processing)
     - [Block header](#block-header)
       - [Modified `verify_block_signature`](#modified-verify_block_signature)
@@ -62,21 +74,31 @@
 
 ## Introduction
 
-PQ-Orbit transitions Gasper consensus signatures from BLS to post-quantum
-hash-based `leanXMSS` signatures (~2.2 KB each) without relying on `leanVM`
-aggregation. Because unaggregated `leanXMSS` signatures are ~23x larger than BLS
-signatures, PQ-Orbit caps the number of attesters per epoch using an
-"Orbit-lite" selection rule:
+Solo-Friendly PQ-Orbit transitions Gasper consensus signatures from BLS to
+post-quantum hash-based `leanXMSS` signatures (~2.2 KB each) without relying on
+`leanVM`, while incorporating protocol protections for home and solo stakers:
 
-1. **Core**: Up to `CORE_ATTESTER_CAP` (7,168 on mainnet, 7/8 of seats) active
-   validators with the highest effective balance attest every epoch.
-2. **Orbit**: Up to `ORBIT_ATTESTER_CAP` (1,024 on mainnet, 1/8 of seats)
-   validators are sampled uniformly without replacement from the remaining
-   active validator set regardless of stake, with rewards and penalties scaled
-   inversely to their selection probability.
-3. **Proposers & `MaxEB`**: Block proposers continue to be sampled across the
-   entire active validator set weighted by effective balance, and maximum
-   effective balance is raised to 8,192 ETH (`MAX_EFFECTIVE_BALANCE_PQ_ORBIT`).
+1. **Zero-penalty hibernation & post-fork `0x01`/`0x02` activation**: Validators
+   without a preregistered PQ key enter a paused hibernation state (0% reward,
+   0% offline penalty, excluded from committees and proposer selection so slots
+   are never bricked) and can activate post-fork via their execution withdrawal
+   address (`compute_activation_exit_epoch` lookahead).
+2. **Smooth stake-proportional systematic Orbit (`Orbit-Proper`)**: After
+   assigning the top `CORE_ATTESTER_CAP` validators, remaining PQ-active
+   validators are sampled without replacement with exact probability $p_i =
+   \\min(1, \\text{EB}_i \\cdot N_{\\text{orbit}} / S\_{\\text{pool}})$ via
+   Madow systematic quota sampling and paid exact inverse-probability rewards,
+   eliminating the sub-Core consolidation variance paradox.
+3. **Proposer inclusion reward parity & Orbit block-space reserve**: Proposer
+   attestation-inclusion rewards are scaled by the attester's Orbit duty
+   multiplier so 32 ETH Orbit signatures carry economic parity per byte with
+   Core signatures, backed by `ORBIT_SIGNATURE_RESERVE_PER_BLOCK`.
+4. **Streak-smoothed Orbit offline penalties**: Isolated missed Orbit duties
+   (`streak == 1`) incur only a `1x` unscaled base penalty, ramping over
+   `ORBIT_PENALTY_RAMP_DUTIES` consecutive misses to the full scaled penalty.
+5. **Duty-scaled slashing parity**: Slashing penalties and correlation weights
+   scale with the validator's duty multiplier, closing the whale deconsolidation
+   slashing shelter without imposing any Orbit APR "consolidation tax".
 
 *Note*: This specification builds upon [Heze](../../heze/beacon-chain.md).
 
@@ -115,7 +137,40 @@ class PQAttestationSignatures(ProgressiveList[PQSignature]):
 ```python
 class ValidatorPQPubkeys(ProgressiveList[PQPubkey]):
     """
-    Active post-quantum public keys indexed by validator index (empty Bytes32 if unregistered).
+    Active post-quantum public keys indexed by validator index (empty Bytes32 if hibernated).
+    """
+
+    LIMIT = None
+```
+
+### New `ValidatorPQActivationEpochs`
+
+```python
+class ValidatorPQActivationEpochs(ProgressiveList[Epoch]):
+    """
+    Epoch at which each validator's registered PQ key becomes eligible for consensus duties.
+    """
+
+    LIMIT = None
+```
+
+### New `OrbitMissedStreaks`
+
+```python
+class OrbitMissedStreaks(ProgressiveList[Uint8]):
+    """
+    Consecutive missed sampled Orbit duties per validator for streak-smoothed penalty ramping.
+    """
+
+    LIMIT = None
+```
+
+### New `ValidatorSlashMultipliers`
+
+```python
+class ValidatorSlashMultipliers(ProgressiveList[Uint16]):
+    """
+    Recorded duty multiplier at slash time for proportional slashing parity.
     """
 
     LIMIT = None
@@ -141,12 +196,14 @@ class Attestations(ProgressiveList[Attestation]):
 | -------------------------------- | ------------------------------------------- |
 | `MAX_EFFECTIVE_BALANCE_PQ_ORBIT` | `Gwei(2**13 * 10**9)` (= 8,192,000,000,000) |
 
-### Attester selection
+### Attester selection and solo-friendly protections
 
-| Name                 | Value                         |
-| -------------------- | ----------------------------- |
-| `CORE_ATTESTER_CAP`  | `Uint64(7 * 2**10)` (= 7,168) |
-| `ORBIT_ATTESTER_CAP` | `Uint64(2**10)` (= 1,024)     |
+| Name                                   | Value                         |
+| -------------------------------------- | ----------------------------- |
+| `CORE_ATTESTER_CAP`                    | `Uint64(7 * 2**10)` (= 7,168) |
+| `ORBIT_ATTESTER_CAP`                   | `Uint64(3 * 2**10)` (= 3,072) |
+| `ORBIT_PENALTY_RAMP_DUTIES`            | `Uint64(6)`                   |
+| `MAX_PROPOSER_BOOST_COMMITTEE_PERCENT` | `Uint64(60)`                  |
 
 ### Post-quantum cryptography
 
@@ -162,6 +219,7 @@ class Attestations(ProgressiveList[Attestation]):
 | -------------------------------------- | ------------------------- |
 | `MAX_ATTESTATIONS_PQ_ORBIT`            | `Uint64(2**10)` (= 1,024) |
 | `MAX_ATTESTATION_SIGNATURES_PER_BLOCK` | `Uint64(2**10)` (= 1,024) |
+| `ORBIT_SIGNATURE_RESERVE_PER_BLOCK`    | `Uint64(2**7)` (= 128)    |
 
 ## Containers
 
@@ -236,7 +294,7 @@ class SignedBeaconBlock(Container):
 ```python
 class BeaconState(ProgressiveContainer):
     # [Modified in PQOrbit]
-    ACTIVE_FIELDS = active_fields(width=49, gaps=(8, 9, 10, 28))
+    ACTIVE_FIELDS = active_fields(width=52, gaps=(8, 9, 10, 28))
 
     genesis_time: Uint64
     genesis_validators_root: Root
@@ -294,6 +352,12 @@ class BeaconState(ProgressiveContainer):
     builder_pq_registrations: BuilderPQRegistrations
     # [New in PQOrbit]
     validator_pq_pubkeys: ValidatorPQPubkeys
+    # [New in PQOrbit]
+    validator_pq_activation_epochs: ValidatorPQActivationEpochs
+    # [New in PQOrbit]
+    orbit_missed_streaks: OrbitMissedStreaks
+    # [New in PQOrbit]
+    validator_slash_multipliers: ValidatorSlashMultipliers
 ```
 
 ## Helpers
@@ -341,7 +405,7 @@ def compute_pq_wots_chain(
 def verify_pq_signature(pubkey: PQPubkey, signing_root: Root, signature: PQSignature) -> bool:
     """
     Verify a 2,200-byte leanXMSS Winternitz-Merkle signature against ``pubkey``.
-    Unregistered validators (empty ``pubkey``) always fail verification.
+    Unregistered/hibernated validators (empty ``pubkey``) always fail verification.
     """
     if pubkey == PQPubkey():
         return False
@@ -374,6 +438,25 @@ def verify_pq_signature(pubkey: PQPubkey, signing_root: Root, signature: PQSigna
     return PQPubkey(node) == pubkey
 ```
 
+### Predicates
+
+#### New `is_pq_active_validator`
+
+```python
+def is_pq_active_validator(state: BeaconState, index: ValidatorIndex, epoch: Epoch) -> bool:
+    """
+    Check whether ``index`` is active at ``epoch`` and has an activated PQ public key.
+    Unregistered validators remain in zero-penalty hibernation until their PQ key activates.
+    """
+    if not is_active_validator(state.validators[index], epoch):
+        return False
+    if index >= len(state.validator_pq_pubkeys) or state.validator_pq_pubkeys[index] == PQPubkey():
+        return False
+    if index < len(state.validator_pq_activation_epochs):
+        return state.validator_pq_activation_epochs[index] <= epoch
+    return True
+```
+
 ### Misc
 
 #### Modified `get_max_effective_balance`
@@ -392,26 +475,68 @@ def get_max_effective_balance(validator: Validator) -> Gwei:
 
 ### Beacon state accessors
 
+#### New `get_pq_active_validator_indices`
+
+```python
+def get_pq_active_validator_indices(state: BeaconState, epoch: Epoch) -> Sequence[ValidatorIndex]:
+    """
+    Return active validator indices that have an activated PQ key at ``epoch``.
+    Falls back to all active validators only if no validator has registered a PQ key yet.
+    """
+    active = get_active_validator_indices(state, epoch)
+    pq_active = [index for index in active if is_pq_active_validator(state, index, epoch)]
+    if len(pq_active) == 0:
+        return active
+    return pq_active
+```
+
+#### Modified `get_beacon_proposer_indices`
+
+```python
+def get_beacon_proposer_indices(state: BeaconState, epoch: Epoch) -> ProposerIndices:
+    """
+    Sample block proposers exclusively from PQ-active unslashed validators so hibernated
+    unregistered validators never brick slots.
+    """
+    # [Modified in PQOrbit]
+    indices = [
+        index
+        for index in get_pq_active_validator_indices(state, epoch)
+        if not state.validators[index].slashed
+    ]
+    if len(indices) == 0:
+        indices = [
+            index
+            for index in get_active_validator_indices(state, epoch)
+            if not state.validators[index].slashed
+        ]
+    seed = get_seed(state, epoch, DOMAIN_BEACON_PROPOSER)
+    return compute_proposer_indices(state, epoch, seed, indices)
+```
+
 #### New `get_core_and_orbit_indices`
 
 ```python
 def get_core_and_orbit_indices(
     state: BeaconState, epoch: Epoch
-) -> tuple[Sequence[ValidatorIndex], Sequence[ValidatorIndex], Uint64]:
+) -> tuple[Sequence[ValidatorIndex], Sequence[ValidatorIndex], Gwei]:
     """
-    Select the Core (top ``CORE_ATTESTER_CAP`` active validators by effective balance, with
-    RANDAO-shuffled tie-breaking) and the Orbit (``ORBIT_ATTESTER_CAP`` validators sampled
-    uniformly without replacement from the remaining active validator pool regardless of stake).
+    Select Core attesters and stake-proportional systematic Orbit attesters (Madow PPS without
+    replacement) from PQ-active validators:
+    1. Top ``CORE_ATTESTER_CAP`` validators by effective balance enter the Core, plus any
+       remaining validator whose effective balance exceeds ``pool_total_eb / orbit_rem`` so that
+       every Orbit validator strictly satisfies ``p_i < 1``.
+    2. Exactly ``orbit_rem`` distinct Orbit validators are sampled without replacement with exact
+       inclusion probability ``p_i = EB_i * orbit_rem / pool_total_eb``.
     """
-    active_indices = get_active_validator_indices(state, epoch)
-    if len(active_indices) == 0:
-        return [], [], Uint64(0)
+    pq_active = get_pq_active_validator_indices(state, epoch)
+    if len(pq_active) == 0:
+        return [], [], Gwei(0)
 
     seed = get_seed(state, epoch, DOMAIN_BEACON_ATTESTER)
-    count = Uint64(len(active_indices))
+    count = Uint64(len(pq_active))
     shuffled_active = [
-        active_indices[compute_shuffled_index(Uint64(i), count, seed)]
-        for i in range(len(active_indices))
+        pq_active[compute_shuffled_index(Uint64(i), count, seed)] for i in range(len(pq_active))
     ]
     ranked = sorted(
         shuffled_active,
@@ -420,20 +545,57 @@ def get_core_and_orbit_indices(
     )
 
     core_count = min(len(ranked), int(CORE_ATTESTER_CAP))
-    core_indices = ranked[:core_count]
-    non_core_pool = ranked[core_count:]
+    core_list = list(ranked[:core_count])
+    pool = list(ranked[core_count:])
 
-    if len(non_core_pool) == 0:
-        return core_indices, [], Uint64(0)
+    if len(pool) == 0:
+        return core_list, [], Gwei(0)
 
-    orbit_seed = sha256(seed + b"pq_orbit_uniform")
-    pool_count = Uint64(len(non_core_pool))
-    orbit_count = min(len(non_core_pool), int(ORBIT_ATTESTER_CAP))
-    orbit_indices = [
-        non_core_pool[compute_shuffled_index(Uint64(i), pool_count, orbit_seed)]
-        for i in range(orbit_count)
+    orbit_rem = min(len(pool), int(ORBIT_ATTESTER_CAP))
+    if orbit_rem == len(pool):
+        return core_list + pool, [], Gwei(0)
+
+    # Promote any pool validator with EB_i * orbit_rem >= pool_total_eb to deterministic Core
+    pool_total_eb = sum(int(state.validators[i].effective_balance) for i in pool)
+    while len(pool) > 0 and orbit_rem > 0:
+        top_eb = int(state.validators[pool[0]].effective_balance)
+        if top_eb == 0 or top_eb * orbit_rem < pool_total_eb:
+            break
+        promoted = pool.pop(0)
+        core_list.append(promoted)
+        pool_total_eb -= top_eb
+        orbit_rem -= 1
+
+    if len(pool) == 0 or orbit_rem == 0 or pool_total_eb == 0:
+        return core_list, [], Gwei(0)
+
+    orbit_seed = sha256(seed + b"pq_orbit_smooth_pps")
+    pool_len = Uint64(len(pool))
+    shuffled_pool = [
+        pool[compute_shuffled_index(Uint64(i), pool_len, orbit_seed)] for i in range(len(pool))
     ]
-    return core_indices, orbit_indices, pool_count
+
+    offset_digest = sha256(orbit_seed + b"pps_offset")
+    offset = int.from_bytes(offset_digest, "little") % pool_total_eb
+
+    orbit_indices: list[ValidatorIndex] = []
+    cumulative = 0
+    grid_k = 0
+    target_grid = offset
+    for idx in shuffled_pool:
+        eb = int(state.validators[idx].effective_balance)
+        if eb == 0:
+            continue
+        next_cumulative = cumulative + eb * orbit_rem
+        if cumulative <= target_grid < next_cumulative:
+            orbit_indices.append(idx)
+            grid_k += 1
+            if grid_k == orbit_rem:
+                break
+            target_grid = offset + grid_k * pool_total_eb
+        cumulative = next_cumulative
+
+    return core_list, orbit_indices, Gwei(pool_total_eb)
 ```
 
 #### New `get_epoch_attester_indices`
@@ -447,17 +609,55 @@ def get_epoch_attester_indices(state: BeaconState, epoch: Epoch) -> Sequence[Val
     return sorted(list(core_indices) + list(orbit_indices))
 ```
 
-#### New `get_orbit_reward_multiplier_fraction`
+#### New `get_attester_reward_multiplier`
 
 ```python
-def get_orbit_reward_multiplier_fraction(state: BeaconState, epoch: Epoch) -> tuple[Uint64, Uint64]:
+def get_attester_reward_multiplier(
+    state: BeaconState, epoch: Epoch, index: ValidatorIndex
+) -> tuple[Uint64, Uint64]:
     """
-    Return ``(numerator, denominator)`` scaling factor ``N_pool / N_orbit`` for Orbit rewards and penalties.
+    Return exact ``(numerator, denominator)`` inverse-probability reward multiplier for ``index``.
+    Core validators return ``(1, 1)``; sampled Orbit validators return
+    ``(pool_total_eb, EB_i * len(orbit_indices))`` so expected yield per ETH matches Core.
     """
-    _, orbit_indices, pool_count = get_core_and_orbit_indices(state, epoch)
-    if len(orbit_indices) == 0:
+    _, orbit_indices, pool_total_eb = get_core_and_orbit_indices(state, epoch)
+    if index not in set(orbit_indices) or len(orbit_indices) == 0 or pool_total_eb == Gwei(0):
         return Uint64(1), Uint64(1)
-    return pool_count, Uint64(len(orbit_indices))
+    eb = state.validators[index].effective_balance
+    if eb == Gwei(0):
+        return Uint64(1), Uint64(1)
+    return Uint64(pool_total_eb), Uint64(eb) * Uint64(len(orbit_indices))
+```
+
+#### New `get_orbit_penalty_multiplier`
+
+```python
+def get_orbit_penalty_multiplier(
+    state: BeaconState, epoch: Epoch, index: ValidatorIndex
+) -> tuple[Uint64, Uint64]:
+    """
+    Return leaky-bucket streak-smoothed offline penalty multiplier ``(numerator, denominator)``.
+    An isolated missed Orbit duty from a healthy node (``streak <= 2`` after ``+2`` increment)
+    incurs a 1x base penalty; chronic downtime drifts ``streak`` to ``ORBIT_PENALTY_RAMP_DUTIES``
+    and pays the full inverse-probability scaled penalty.
+    """
+    mul_num, mul_den = get_attester_reward_multiplier(state, epoch, index)
+    if mul_num <= mul_den:
+        return Uint64(1), Uint64(1)
+
+    streak = 2
+    if index < len(state.orbit_missed_streaks):
+        streak = max(2, int(state.orbit_missed_streaks[index]))
+
+    ramp = max(3, int(ORBIT_PENALTY_RAMP_DUTIES))
+    if streak <= 2:
+        return Uint64(1), Uint64(1)
+    if streak >= ramp:
+        return mul_num, mul_den
+
+    interp_num = int(mul_den) * (ramp - streak) + int(mul_num) * (streak - 2)
+    interp_den = int(mul_den) * (ramp - 2)
+    return Uint64(interp_num), Uint64(interp_den)
 ```
 
 #### Modified `get_committee_count_per_slot`
@@ -562,10 +762,9 @@ def get_flag_index_deltas(
     state: BeaconState, flag_index: int
 ) -> tuple[Sequence[Gwei], Sequence[Gwei]]:
     """
-    Return the reward and penalty deltas for ``flag_index``.
-    Non-selected validators receive zero reward and zero penalty. Core attesters receive 1x
-    rewards and penalties; sampled Orbit attesters have both rewards and penalties scaled by
-    ``N_pool / N_orbit`` so expected yield matches Core attesters.
+    Return reward and penalty deltas for ``flag_index`` using single-division Uint256 precision
+    for stake-proportional Orbit rewards and streak-smoothed Orbit offline penalties.
+    Hibernated and unselected Orbit validators receive zero reward and zero penalty.
     """
     rewards = [Gwei(0)] * len(state.validators)
     penalties = [Gwei(0)] * len(state.validators)
@@ -579,7 +778,6 @@ def get_flag_index_deltas(
     if len(selected_set) == 0:
         return rewards, penalties
 
-    orbit_num, orbit_den = get_orbit_reward_multiplier_fraction(state, previous_epoch)
     unslashed_participating_indices = (
         get_unslashed_participating_indices(state, flag_index, previous_epoch) & selected_set
     )
@@ -594,19 +792,22 @@ def get_flag_index_deltas(
         if index not in selected_set:
             continue
         base_reward = get_base_reward(state, index)
-        is_orbit = index in orbit_set
         if index in unslashed_participating_indices:
             if not is_in_inactivity_leak(state):
-                reward_numerator = base_reward * weight * unslashed_participating_increments
-                reward = reward_numerator // (selected_increments * WEIGHT_DENOMINATOR)
-                if is_orbit:
-                    reward = Gwei(reward * orbit_num // orbit_den)
-                rewards[index] += reward
+                mul_num, mul_den = get_attester_reward_multiplier(state, previous_epoch, index)
+                num = (
+                    Uint256(base_reward)
+                    * Uint256(weight)
+                    * Uint256(unslashed_participating_increments)
+                    * Uint256(mul_num)
+                )
+                den = Uint256(selected_increments) * Uint256(WEIGHT_DENOMINATOR) * Uint256(mul_den)
+                rewards[index] += Gwei(num // den)
         elif flag_index != TIMELY_HEAD_FLAG_INDEX:
-            penalty = base_reward * weight // WEIGHT_DENOMINATOR
-            if is_orbit:
-                penalty = Gwei(penalty * orbit_num // orbit_den)
-            penalties[index] += penalty
+            pen_num, pen_den = get_orbit_penalty_multiplier(state, previous_epoch, index)
+            p_num = Uint256(base_reward) * Uint256(weight) * Uint256(pen_num)
+            p_den = Uint256(WEIGHT_DENOMINATOR) * Uint256(pen_den)
+            penalties[index] += Gwei(p_num // p_den)
     return rewards, penalties
 ```
 
@@ -623,9 +824,7 @@ def get_inactivity_penalty_deltas(state: BeaconState) -> tuple[Sequence[Gwei], S
 
     # [Modified in PQOrbit]
     core_indices, orbit_indices, _ = get_core_and_orbit_indices(state, previous_epoch)
-    orbit_set = set(orbit_indices)
-    selected_set = set(core_indices) | orbit_set
-    orbit_num, orbit_den = get_orbit_reward_multiplier_fraction(state, previous_epoch)
+    selected_set = set(core_indices) | set(orbit_indices)
 
     matching_target_indices = get_unslashed_participating_indices(
         state, TIMELY_TARGET_FLAG_INDEX, previous_epoch
@@ -634,14 +833,18 @@ def get_inactivity_penalty_deltas(state: BeaconState) -> tuple[Sequence[Gwei], S
         if index not in selected_set:
             continue
         if index not in matching_target_indices:
+            pen_num, pen_den = get_orbit_penalty_multiplier(state, previous_epoch, index)
             penalty_numerator = (
-                state.validators[index].effective_balance * state.inactivity_scores[index]
+                Uint256(state.validators[index].effective_balance)
+                * Uint256(state.inactivity_scores[index])
+                * Uint256(pen_num)
             )
-            penalty_denominator = INACTIVITY_SCORE_BIAS * INACTIVITY_PENALTY_QUOTIENT_BELLATRIX
-            penalty = penalty_numerator // penalty_denominator
-            if index in orbit_set:
-                penalty = Gwei(penalty * orbit_num // orbit_den)
-            penalties[index] += penalty
+            penalty_denominator = (
+                Uint256(INACTIVITY_SCORE_BIAS)
+                * Uint256(INACTIVITY_PENALTY_QUOTIENT_BELLATRIX)
+                * Uint256(pen_den)
+            )
+            penalties[index] += Gwei(penalty_numerator // penalty_denominator)
     return rewards, penalties
 ```
 
@@ -662,11 +865,97 @@ def add_validator_to_registry(
     set_or_append_list(state.inactivity_scores, index, Uint64(0))
     # [New in PQOrbit]
     set_or_append_list(state.validator_pq_pubkeys, index, PQPubkey())
+    set_or_append_list(state.validator_pq_activation_epochs, index, FAR_FUTURE_EPOCH)
+    set_or_append_list(state.orbit_missed_streaks, index, Uint8(0))
+    set_or_append_list(state.validator_slash_multipliers, index, Uint16(1))
+```
+
+#### Modified `slash_validator`
+
+```python
+def slash_validator(
+    state: BeaconState,
+    slashed_index: ValidatorIndex,
+    whistleblower_index: ValidatorIndex | None = None,
+) -> None:
+    """
+    Slash ``slashed_index`` with duty-scaled penalty parity so splitting large stake across the
+    Orbit yields no single-epoch slashing shelter relative to consolidating into the Core.
+    """
+    epoch = get_current_epoch(state)
+    # [New in PQOrbit]
+    mul_num, mul_den = get_attester_reward_multiplier(state, epoch, slashed_index)
+    slash_mult = max(1, int(Uint256(mul_num) // Uint256(mul_den)))
+    if slashed_index < len(state.validator_slash_multipliers):
+        state.validator_slash_multipliers[slashed_index] = Uint16(min(65535, slash_mult))
+
+    initiate_validator_exit(state, slashed_index)
+    validator = state.validators[slashed_index]
+    validator.slashed = Boolean(True)
+    validator.withdrawable_epoch = max(
+        validator.withdrawable_epoch, epoch + EPOCHS_PER_SLASHINGS_VECTOR
+    )
+
+    scaled_slash_weight = min(
+        Gwei(Uint256(validator.effective_balance) * Uint256(mul_num) // Uint256(mul_den)),
+        MAX_EFFECTIVE_BALANCE_PQ_ORBIT,
+    )
+    state.slashings[epoch % EPOCHS_PER_SLASHINGS_VECTOR] += scaled_slash_weight
+
+    base_penalty = validator.effective_balance // MIN_SLASHING_PENALTY_QUOTIENT_ELECTRA
+    slashing_penalty = min(
+        Gwei(Uint256(base_penalty) * Uint256(mul_num) // Uint256(mul_den)),
+        validator.effective_balance,
+    )
+    decrease_balance(state, slashed_index, slashing_penalty)
+
+    proposer_index = get_beacon_proposer_index(state)
+    if whistleblower_index is None:
+        whistleblower_index = proposer_index
+    whistleblower_reward = min(
+        Gwei(
+            Uint256(validator.effective_balance // WHISTLEBLOWER_REWARD_QUOTIENT_ELECTRA)
+            * Uint256(mul_num)
+            // Uint256(mul_den)
+        ),
+        validator.effective_balance // Uint64(32),
+    )
+    proposer_reward = whistleblower_reward * PROPOSER_WEIGHT // WEIGHT_DENOMINATOR
+    increase_balance(state, proposer_index, proposer_reward)
+    increase_balance(state, whistleblower_index, whistleblower_reward - proposer_reward)
+
+    for payment_index, payment in enumerate(state.builder_pending_payments):
+        if payment.proposer_index == slashed_index:
+            state.builder_pending_payments[payment_index] = BuilderPendingPayment.empty()
 ```
 
 ## Beacon chain state transition function
 
 ### Epoch processing
+
+#### Modified `process_epoch`
+
+```python
+def process_epoch(state: BeaconState) -> None:
+    process_justification_and_finalization(state)
+    # [New in PQOrbit]
+    process_orbit_streak_updates(state)
+    process_inactivity_updates(state)
+    process_rewards_and_penalties(state)
+    process_registry_updates(state)
+    process_slashings(state)
+    process_pending_deposits(state)
+    process_pending_consolidations(state)
+    process_builder_pending_payments(state)
+    process_effective_balance_updates(state)
+    process_slashings_reset(state)
+    process_randao_mixes_reset(state)
+    process_historical_summaries_update(state)
+    process_participation_flag_updates(state)
+    process_sync_committee_updates(state)
+    process_proposer_lookahead(state)
+    process_ptc_window(state)
+```
 
 #### Modified `process_justification_and_finalization`
 
@@ -741,6 +1030,30 @@ def weigh_justification_and_finalization_pq_orbit(
         state.finalized_checkpoint = old_current_justified_checkpoint
 ```
 
+#### New `process_orbit_streak_updates`
+
+```python
+def process_orbit_streak_updates(state: BeaconState) -> None:
+    """
+    Update leaky-bucket missed-duty scores (``-1`` on timely target hit, ``+2`` on miss) for
+    validators sampled into ``previous_epoch``'s Orbit.
+    """
+    if get_current_epoch(state) == GENESIS_EPOCH:
+        return
+
+    previous_epoch = get_previous_epoch(state)
+    _, orbit_indices, _ = get_core_and_orbit_indices(state, previous_epoch)
+    participating_target = get_unslashed_participating_indices(
+        state, TIMELY_TARGET_FLAG_INDEX, previous_epoch
+    )
+    for index in orbit_indices:
+        current_streak = int(state.orbit_missed_streaks[index])
+        if index in participating_target:
+            state.orbit_missed_streaks[index] = Uint8(max(0, current_streak - 1))
+        else:
+            state.orbit_missed_streaks[index] = Uint8(min(255, current_streak + 2))
+```
+
 #### Modified `process_inactivity_updates`
 
 ```python
@@ -766,6 +1079,38 @@ def process_inactivity_updates(state: BeaconState) -> None:
             )
 ```
 
+#### Modified `process_slashings`
+
+```python
+def process_slashings(state: BeaconState) -> None:
+    epoch = get_current_epoch(state)
+    total_balance = get_total_active_balance(state)
+    adjusted_total_slashing_balance = min(
+        Gwei(sum(state.slashings)) * PROPORTIONAL_SLASHING_MULTIPLIER_BELLATRIX, total_balance
+    )
+    increment = EFFECTIVE_BALANCE_INCREMENT
+    penalty_per_effective_balance_increment = adjusted_total_slashing_balance // (
+        total_balance // increment
+    )
+    for index, validator in enumerate(state.validators):
+        if (
+            validator.slashed
+            and epoch + EPOCHS_PER_SLASHINGS_VECTOR // 2 == validator.withdrawable_epoch
+        ):
+            effective_balance_increments = validator.effective_balance // increment
+            # [Modified in PQOrbit]
+            slash_mult = Uint64(state.validator_slash_multipliers[index])
+            penalty = min(
+                validator.effective_balance,
+                Gwei(
+                    Uint256(penalty_per_effective_balance_increment)
+                    * Uint256(effective_balance_increments)
+                    * Uint256(slash_mult)
+                ),
+            )
+            decrease_balance(state, ValidatorIndex(index), penalty)
+```
+
 ### Block processing
 
 #### Block header
@@ -775,7 +1120,11 @@ def process_inactivity_updates(state: BeaconState) -> None:
 ```python
 def verify_block_signature(state: BeaconState, signed_block: SignedBeaconBlock) -> bool:
     # [Modified in PQOrbit]
-    proposer_pubkey = state.validator_pq_pubkeys[signed_block.message.proposer_index]
+    proposer_index = signed_block.message.proposer_index
+    epoch = compute_epoch_at_slot(signed_block.message.slot)
+    if not is_pq_active_validator(state, proposer_index, epoch):
+        return False
+    proposer_pubkey = state.validator_pq_pubkeys[proposer_index]
     signing_root = compute_signing_root(
         signed_block.message, get_domain(state, DOMAIN_BEACON_PROPOSER)
     )
@@ -791,6 +1140,7 @@ def process_randao(state: BeaconState, body: BeaconBlockBody) -> None:
     epoch = get_current_epoch(state)
     # [Modified in PQOrbit]
     proposer_index = get_beacon_proposer_index(state)
+    assert is_pq_active_validator(state, proposer_index, epoch)
     proposer_pubkey = state.validator_pq_pubkeys[proposer_index]
     signing_root = compute_signing_root(epoch, get_domain(state, DOMAIN_RANDAO))
     assert verify_pq_signature(proposer_pubkey, signing_root, body.randao_reveal)
@@ -809,9 +1159,26 @@ def process_operations(
     parent_slot: Slot,
 ) -> None:
     # [New in PQOrbit]
-    # Enforce per-block unaggregated PQ signature cap (~2.2 MB on mainnet)
-    total_attestation_signatures = sum(len(att.signatures) for att in body.attestations)
+    # Enforce both the total block signature cap and the dedicated Orbit signature reserve
+    total_attestation_signatures = 0
+    core_attestation_signatures = 0
+    core_by_epoch: dict[Epoch, set[ValidatorIndex]] = {}
+    for att in body.attestations:
+        total_attestation_signatures += len(att.signatures)
+        target_epoch = att.data.target.epoch
+        if target_epoch not in core_by_epoch:
+            core_indices, _, _ = get_core_and_orbit_indices(state, target_epoch)
+            core_by_epoch[target_epoch] = set(core_indices)
+        attesters = get_attesting_indices(state, att)
+        core_attestation_signatures += sum(
+            1 for idx in attesters if idx in core_by_epoch[target_epoch]
+        )
+
     assert total_attestation_signatures <= int(MAX_ATTESTATION_SIGNATURES_PER_BLOCK)
+    max_core_signatures = int(MAX_ATTESTATION_SIGNATURES_PER_BLOCK) - int(
+        ORBIT_SIGNATURE_RESERVE_PER_BLOCK
+    )
+    assert core_attestation_signatures <= max_core_signatures
 
     def for_ops(operations: Sequence[Any], fn: Callable[..., None], *args: Any) -> None:
         for operation in operations:
@@ -870,17 +1237,26 @@ def process_attestation(
         epoch_participation = state.previous_epoch_participation
         payment = state.builder_pending_payments[data.slot % SLOTS_PER_EPOCH]
 
-    proposer_reward_numerator = 0
+    proposer_reward_numerator = Uint256(0)
     for index in get_attesting_indices(state, attestation):
         had_no_participation = epoch_participation[index] == 0b0000_0000
         will_set_new_flag = False
+        # [New in PQOrbit]
+        # Scale proposer inclusion reward by Orbit duty multiplier so solo Orbit signatures
+        # compete on equal reward-per-byte terms with Core signatures
+        mul_num, mul_den = get_attester_reward_multiplier(state, data.target.epoch, index)
 
         for flag_index, weight in enumerate(PARTICIPATION_FLAG_WEIGHTS):
             if flag_index in participation_flag_indices and not has_flag(
                 epoch_participation[index], flag_index
             ):
                 epoch_participation[index] = add_flag(epoch_participation[index], flag_index)
-                proposer_reward_numerator += get_base_reward(state, index) * weight
+                proposer_reward_numerator += (
+                    Uint256(get_base_reward(state, index))
+                    * Uint256(weight)
+                    * Uint256(mul_num)
+                    // Uint256(mul_den)
+                )
                 will_set_new_flag = True
 
         if (
@@ -891,7 +1267,7 @@ def process_attestation(
         ):
             payment.weight += state.validators[index].effective_balance
 
-    proposer_reward_denominator = (
+    proposer_reward_denominator = Uint256(
         (WEIGHT_DENOMINATOR - PROPOSER_WEIGHT) * WEIGHT_DENOMINATOR // PROPOSER_WEIGHT
     )
     proposer_reward = Gwei(proposer_reward_numerator // proposer_reward_denominator)
@@ -905,11 +1281,13 @@ def process_attestation(
 
 ##### Modified `process_validator_pq_registration_request`
 
-*Note*: Under baseline PQ-Orbit, PQ keys for existing validators must be in
-place before the fork (`upgrade_to_pq_orbit`). Post-fork PQ registration is only
-accepted for newly deposited pending validators
-(`activation_epoch == FAR_FUTURE_EPOCH`) that have not yet entered the active
-set.
+*Note*: Authenticated strictly by the validator's `0x01`/`0x02` execution
+withdrawal address (`request.source_address`), post-fork PQ registration wakes
+hibernated validators at
+`compute_activation_exit_epoch(get_current_epoch(state))` without mutating
+active lookahead committees. If a validator registers the same PQ public key as
+an existing active validator sharing the same execution withdrawal address,
+consolidation into that target validator is initiated.
 
 ```python
 def process_validator_pq_registration_request(
@@ -921,23 +1299,38 @@ def process_validator_pq_registration_request(
     validator_index = ValidatorIndex(validator_pubkeys.index(request.validator_pubkey))
     validator = state.validators[validator_index]
 
-    # [Modified in PQOrbit]
-    # Baseline PQ-Orbit requires existing active validators to preregister before the fork
-    if validator.activation_epoch != FAR_FUTURE_EPOCH:
-        return
-
-    if validator.exit_epoch != FAR_FUTURE_EPOCH:
+    if validator.exit_epoch != FAR_FUTURE_EPOCH or validator.slashed:
         return
     if not has_execution_withdrawal_credential(validator):
         return
     if validator.withdrawal_credentials[12:] != request.source_address:
         return
-    if PQPubkey(request.pq_data[:32]) == PQPubkey():
+
+    new_pq_pubkey = PQPubkey(request.pq_data[:32])
+    if new_pq_pubkey == PQPubkey():
         return
 
+    # [Modified in PQOrbit]
     for idx, existing_pk in enumerate(state.validator_pq_pubkeys):
-        if idx != int(validator_index) and existing_pk == PQPubkey(request.pq_data[:32]):
-            return
+        if idx == int(validator_index) or existing_pk != new_pq_pubkey:
+            continue
+        target_index = ValidatorIndex(idx)
+        target_validator = state.validators[target_index]
+        # Same owner registering the same PQ key post-fork triggers consolidation
+        if (
+            target_validator.withdrawal_credentials[12:] == request.source_address
+            and is_active_validator(target_validator, get_current_epoch(state))
+            and is_active_validator(validator, get_current_epoch(state))
+            and target_validator.exit_epoch == FAR_FUTURE_EPOCH
+            and not target_validator.slashed
+        ):
+            if not has_compounding_withdrawal_credential(target_validator):
+                switch_to_compounding_validator(state, target_index)
+            initiate_validator_consolidation(state, validator_index, target_index)
+        return
 
-    state.validator_pq_pubkeys[validator_index] = PQPubkey(request.pq_data[:32])
+    state.validator_pq_pubkeys[validator_index] = new_pq_pubkey
+    state.validator_pq_activation_epochs[validator_index] = compute_activation_exit_epoch(
+        get_current_epoch(state)
+    )
 ```

@@ -1,0 +1,155 @@
+{
+  "fix_1_and_2_security_boost_and_smooth_orbit_default_3072": {
+    "Low": {
+      "core_seats": 7168,
+      "orbit_seats": 3072,
+      "core_stake_eth": 26385408,
+      "pool_stake_eth": 17043200,
+      "expected_orbit_stake_per_epoch_eth": 1429893.1,
+      "orbit_share_of_epoch_voting_weight_pct": 5.141,
+      "ffg_revert_cost_eth": 9271767.0,
+      "twenty_five_pct_cartel_slot_weight_pct": 39.03,
+      "effective_proposer_boost_pct_of_slot": 60.0,
+      "min_cartel_total_stake_to_overpower_boost_pct": 38.43,
+      "p_32eth_per_epoch": 0.005767930904994367,
+      "p_128eth_per_epoch": 0.023071723619977468,
+      "p_512eth_per_epoch": 0.09228689447990987,
+      "orbit_seat_economic_threshold_eth": 5547.9
+    },
+    "Medium": {
+      "core_seats": 7168,
+      "orbit_seats": 3072,
+      "core_stake_eth": 31114240,
+      "pool_stake_eth": 13285376,
+      "expected_orbit_stake_per_epoch_eth": 1643913.5,
+      "orbit_share_of_epoch_voting_weight_pct": 5.018,
+      "ffg_revert_cost_eth": 10919385.0,
+      "twenty_five_pct_cartel_slot_weight_pct": 33.88,
+      "effective_proposer_boost_pct_of_slot": 54.22,
+      "min_cartel_total_stake_to_overpower_boost_pct": 40.0,
+      "p_32eth_per_epoch": 0.007399414213041467,
+      "p_128eth_per_epoch": 0.02959765685216587,
+      "p_512eth_per_epoch": 0.11839062740866348,
+      "orbit_seat_economic_threshold_eth": 4324.7
+    },
+    "High": {
+      "core_seats": 8968,
+      "orbit_seats": 1272,
+      "core_stake_eth": 43581695,
+      "pool_stake_eth": 441600,
+      "expected_orbit_stake_per_epoch_eth": 304985.0,
+      "orbit_share_of_epoch_voting_weight_pct": 0.695,
+      "ffg_revert_cost_eth": 14628893.0,
+      "twenty_five_pct_cartel_slot_weight_pct": 25.08,
+      "effective_proposer_boost_pct_of_slot": 40.12,
+      "min_cartel_total_stake_to_overpower_boost_pct": 40.0,
+      "p_32eth_per_epoch": 0.09217391304347826,
+      "p_128eth_per_epoch": 0.36869565217391304,
+      "p_512eth_per_epoch": 1.4747826086956521,
+      "orbit_seat_economic_threshold_eth": 347.2
+    }
+  },
+  "fix_1_and_2_at_1024_orbit_comparison": {
+    "core_seats": 7168,
+    "orbit_seats": 1024,
+    "core_stake_eth": 26385408,
+    "pool_stake_eth": 17043200,
+    "expected_orbit_stake_per_epoch_eth": 476631.0,
+    "orbit_share_of_epoch_voting_weight_pct": 1.774,
+    "ffg_revert_cost_eth": 8954013.0,
+    "twenty_five_pct_cartel_slot_weight_pct": 40.42,
+    "effective_proposer_boost_pct_of_slot": 60.0,
+    "min_cartel_total_stake_to_overpower_boost_pct": 37.11,
+    "p_32eth_per_epoch": 0.0019226436349981224,
+    "p_128eth_per_epoch": 0.0076905745399924895,
+    "p_512eth_per_epoch": 0.030762298159969958,
+    "orbit_seat_economic_threshold_eth": 16643.8
+  },
+  "fix_2_sub_core_consolidation_paradox_cured": {
+    "Low": {
+      "32_ETH": {
+        "split_annual_cv_pct": 4.57,
+        "merged_annual_cv_pct": 4.62,
+        "merged_p01_relative_yield_pct": 89.51,
+        "variance_inflation_ratio_when_consolidated": 1.02,
+        "merged_mean_hours_between_duties": 18.49
+      },
+      "128_ETH": {
+        "split_annual_cv_pct": 2.28,
+        "merged_annual_cv_pct": 2.22,
+        "merged_p01_relative_yield_pct": 94.68,
+        "variance_inflation_ratio_when_consolidated": 0.95,
+        "merged_mean_hours_between_duties": 4.62
+      },
+      "512_ETH": {
+        "split_annual_cv_pct": 1.15,
+        "merged_annual_cv_pct": 1.1,
+        "merged_p01_relative_yield_pct": 97.47,
+        "variance_inflation_ratio_when_consolidated": 0.91,
+        "merged_mean_hours_between_duties": 1.16
+      }
+    },
+    "Medium": {
+      "32_ETH": {
+        "split_annual_cv_pct": 4.13,
+        "merged_annual_cv_pct": 4.06,
+        "merged_p01_relative_yield_pct": 90.51,
+        "variance_inflation_ratio_when_consolidated": 0.97,
+        "merged_mean_hours_between_duties": 14.42
+      },
+      "128_ETH": {
+        "split_annual_cv_pct": 2.05,
+        "merged_annual_cv_pct": 2.02,
+        "merged_p01_relative_yield_pct": 95.28,
+        "variance_inflation_ratio_when_consolidated": 0.97,
+        "merged_mean_hours_between_duties": 3.6
+      },
+      "512_ETH": {
+        "split_annual_cv_pct": 1.02,
+        "merged_annual_cv_pct": 0.96,
+        "merged_p01_relative_yield_pct": 97.76,
+        "variance_inflation_ratio_when_consolidated": 0.88,
+        "merged_mean_hours_between_duties": 0.9
+      }
+    }
+  },
+  "fix_3_and_5_proposer_and_slashing_parity": {
+    "core_2048_initial_slash_eth": 0.5,
+    "orbit_64x32_expected_initial_slash_eth": 0.5,
+    "core_2048_1epoch_corr_slash_eth": 31.22,
+    "orbit_64x32_1epoch_corr_slash_eth": 11.813,
+    "slashing_deterrence_gain_vs_baseline_x": 82.4,
+    "orbit_apr_consolidation_tax_bps": 0.0,
+    "proposer_reward_32eth_orbit_sig_gwei": 202622,
+    "proposer_reward_2048eth_core_sig_gwei": 74797,
+    "proposer_reward_8192eth_core_sig_gwei": 299190,
+    "orbit_32_vs_core_8192_reward_per_byte_ratio": 0.68,
+    "orbit_inclusion_rate_pct_under_backlog_congestion": 100.0,
+    "guaranteed_orbit_signature_reserve_per_block": 128
+  },
+  "fix_4_leaky_bucket_streak_penalties": {
+    "isolated_1st_miss_penalty_equiv_days": 0.0028,
+    "isolated_miss_penalty_reduction_vs_baseline_pct": 99.42,
+    "home_99_7_uptime_mean_net_yield_pct": 99.63,
+    "home_99_7_uptime_p01_net_yield_pct": 89.09,
+    "lazy_40pct_uptime_mean_net_yield_pct": 2.94
+  },
+  "hibernation_10pct_unregistered": {
+    "unregistered_solo_annual_principal_bleed_pct": 0.0,
+    "wasted_dead_orbit_seats_per_epoch": 0.0,
+    "bricked_proposer_slots_pct_of_all_blocks": 0.0,
+    "guaranteed_missed_blocks_per_day": 0.0,
+    "post_fork_el_wakeup_latency_minutes": 32.0
+  },
+  "compact_blocks_and_witness_pruning": {
+    "gloas_heze_attestation_deadline_sec": 3.0,
+    "compact_steady_8k_sig_digests_kb": 2.05,
+    "compact_catchup_1024_sig_digests_kb": 8.19,
+    "home_15mbps_upload_sec_steady_8k": 0.53,
+    "home_15mbps_upload_sec_steady_16k": 0.54,
+    "home_15mbps_upload_sec_catchup_1024": 0.57,
+    "upload_time_reduction_catchup_1024_pct": 94.4,
+    "annual_pruned_sig_storage_tb": 0.0121,
+    "storage_reduction_vs_baseline_8k_pct": 99.18
+  }
+}

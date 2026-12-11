@@ -11,6 +11,7 @@ class PQOrbitSpecBuilder(BaseSpecBuilder):
         return f"""
 from ssz.byte_arrays import ByteVector
 from eth_consensus_specs.heze import {preset_name} as heze
+from eth_consensus_specs.utils.ssz.bytes import Bytes8
 """
 
     @classmethod

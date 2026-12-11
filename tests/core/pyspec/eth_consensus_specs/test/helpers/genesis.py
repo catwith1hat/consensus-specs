@@ -163,6 +163,8 @@ def create_genesis_state(spec, validator_balances, activation_threshold, builder
             state.inactivity_scores.append(spec.Uint64(0))
         if is_post_pq_orbit(spec):
             state.validator_pq_pubkeys.append(spec.PQPubkey())
+            state.orbit_missed_streaks.append(spec.Uint8(0))
+            state.validator_slash_multipliers.append(spec.Uint16(1))
 
     # Set genesis validators root for domain separation and chain versioning
     state.genesis_validators_root = spec.hash_tree_root(state.validators)

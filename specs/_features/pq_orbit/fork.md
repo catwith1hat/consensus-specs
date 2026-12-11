@@ -16,13 +16,14 @@
 
 ## Introduction
 
-This document describes the state upgrade from Heze to PQ-Orbit, including:
+This document describes the state upgrade from Heze to Solo-Friendly PQ-Orbit:
 
-1. **Preregistered PQ key activation**: Validators that registered `pq_data`
-   under EIP-8483 prior to the fork activate `pq_data[:32]` as their `leanXMSS`
-   public key (`validator_pq_pubkeys`). Unregistered validators receive an empty
-   `PQPubkey()` (`0x00..00`), rendering them unable to sign PQ consensus
-   messages after the fork.
+1. **Preregistered PQ key activation & zero-penalty hibernation**: Validators
+   that registered `pq_data` under EIP-8483 prior to the fork activate
+   `pq_data[:32]` immediately at `epoch`. Unregistered validators enter
+   zero-penalty hibernation (`validator_pq_pubkeys[i] == PQPubkey()`,
+   `validator_pq_activation_epochs[i] == FAR_FUTURE_EPOCH`) and can wake
+   post-fork via an execution-layer `ValidatorPQRegistrationRequest`.
 2. **Mass consolidation at the fork**: Active, unslashed validators sharing the
    same execution withdrawal address and preregistered 32-byte PQ public key
    merge immediately at the fork into the lowest-index validator in the group,
@@ -58,7 +59,11 @@ def recompute_fork_effective_balance(validator: Validator, balance: Gwei) -> Gwe
 ```python
 def upgrade_to_pq_orbit(pre: heze.BeaconState) -> BeaconState:
     epoch = heze.get_current_epoch(pre)
-    pq_pubkeys = [PQPubkey() for _ in range(len(pre.validators))]
+    val_count = len(pre.validators)
+    pq_pubkeys = [PQPubkey() for _ in range(val_count)]
+    pq_activation_epochs = [FAR_FUTURE_EPOCH for _ in range(val_count)]
+    streaks = [Uint8(0) for _ in range(val_count)]
+    slash_mults = [Uint16(1) for _ in range(val_count)]
 
     post = BeaconState(
         genesis_time=pre.genesis_time,
@@ -112,6 +117,12 @@ def upgrade_to_pq_orbit(pre: heze.BeaconState) -> BeaconState:
         builder_pq_registrations=pre.builder_pq_registrations,
         # [New in PQOrbit]
         validator_pq_pubkeys=ValidatorPQPubkeys(data=pq_pubkeys),
+        # [New in PQOrbit]
+        validator_pq_activation_epochs=ValidatorPQActivationEpochs(data=pq_activation_epochs),
+        # [New in PQOrbit]
+        orbit_missed_streaks=OrbitMissedStreaks(data=streaks),
+        # [New in PQOrbit]
+        validator_slash_multipliers=ValidatorSlashMultipliers(data=slash_mults),
     )
 
     # Group preregistrations by (withdrawal_address, pq_pubkey) for fork-time mass consolidation
@@ -132,10 +143,10 @@ def upgrade_to_pq_orbit(pre: heze.BeaconState) -> BeaconState:
         if pq_pk not in key_owners:
             key_owners[pq_pk] = idx
             post.validator_pq_pubkeys[idx] = pq_pk
+            post.validator_pq_activation_epochs[idx] = GENESIS_EPOCH
         else:
             target_idx = key_owners[pq_pk]
             target_validator = post.validators[target_idx]
-            # Merge only when both validators share the same execution withdrawal address
             if (
                 target_validator.withdrawal_credentials[12:]
                 != validator.withdrawal_credentials[12:]
@@ -158,14 +169,12 @@ def upgrade_to_pq_orbit(pre: heze.BeaconState) -> BeaconState:
             validator.exit_epoch = epoch
             validator.withdrawable_epoch = epoch + MIN_VALIDATOR_WITHDRAWABILITY_DELAY
 
-    # Recompute effective balances up to 8,192 ETH so consolidated validators enter Core immediately
     for idx, validator in enumerate(post.validators):
         if is_active_validator(validator, epoch) and not validator.slashed:
             validator.effective_balance = recompute_fork_effective_balance(
                 validator, post.balances[idx]
             )
 
-    # Rebuild proposer lookahead and PTC window to reflect mass-consolidated balances and committees
     proposers: list[ValidatorIndex] = []
     ptcs = list(post.ptc_window[:SLOTS_PER_EPOCH])
     for offset in range(MIN_SEED_LOOKAHEAD + 1):

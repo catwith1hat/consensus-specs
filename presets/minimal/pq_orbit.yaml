@@ -5,12 +5,16 @@
 # 2**13 * 10**9 (= 8,192,000,000,000) Gwei
 MAX_EFFECTIVE_BALANCE_PQ_ORBIT: 8192000000000
 
-# Attester selection
+# Attester selection & solo-friendly protections
 # ---------------------------------------------------------------
 # [customized] 14 validators (7/8 of 16 per epoch)
 CORE_ATTESTER_CAP: 14
 # [customized] 2 validators (1/8 of 16 per epoch)
 ORBIT_ATTESTER_CAP: 2
+# 6 leaky-bucket streak points (+2 per miss, -1 per hit; streak <= 2 pays 1x base penalty)
+ORBIT_PENALTY_RAMP_DUTIES: 6
+# 60 percent max stake-normalized proposer boost relative to selected slot weight
+MAX_PROPOSER_BOOST_COMMITTEE_PERCENT: 60
 
 # Post-quantum cryptography (leanXMSS)
 # ---------------------------------------------------------------
@@ -27,3 +31,5 @@ PQ_WOTS_CHAINS: 52
 MAX_ATTESTATIONS_PQ_ORBIT: 32
 # [customized] 2**5 (= 32) unaggregated PQ signatures
 MAX_ATTESTATION_SIGNATURES_PER_BLOCK: 32
+# [customized] 2**2 (= 4) signature slots reserved exclusively for Orbit attestations
+ORBIT_SIGNATURE_RESERVE_PER_BLOCK: 4
