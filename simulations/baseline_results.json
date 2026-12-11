@@ -1,0 +1,214 @@
+{
+  "defect_1_security_and_concentration": {
+    "Today_Unconsolidated": {
+      "total_validators": 1050850,
+      "total_stake_eth": 44398400,
+      "core_validators": 7168,
+      "core_stake_eth": 8585216,
+      "core_stake_share_pct": 19.34,
+      "smallest_core_validator_eth": 512,
+      "non_core_validators": 1043682,
+      "non_core_stake_eth": 35813184,
+      "orbit_sampled_per_epoch": 1024,
+      "expected_orbit_stake_per_epoch_eth": 35137.8,
+      "orbit_share_of_epoch_voting_weight_pct": 0.408,
+      "orbit_sampling_prob_per_epoch": 0.0009811417654036383,
+      "orbit_reward_multiplier": 1019.22,
+      "orbit_mean_hours_between_duties": 108.72,
+      "orbit_duties_per_day": 0.22,
+      "ffg_revert_cost_eth": 2873451.0,
+      "ffg_security_ratio_vs_full_gasper_pct": 19.42,
+      "ten_pct_whale_voting_share_pct": 51.5,
+      "twenty_five_pct_cartel_voting_share_pct": 128.76
+    },
+    "Low": {
+      "total_validators": 230168,
+      "total_stake_eth": 43428608,
+      "core_validators": 7168,
+      "core_stake_eth": 26385408,
+      "core_stake_share_pct": 60.76,
+      "smallest_core_validator_eth": 2048,
+      "non_core_validators": 223000,
+      "non_core_stake_eth": 17043200,
+      "orbit_sampled_per_epoch": 1024,
+      "expected_orbit_stake_per_epoch_eth": 78261.2,
+      "orbit_share_of_epoch_voting_weight_pct": 0.296,
+      "orbit_sampling_prob_per_epoch": 0.0045919282511210765,
+      "orbit_reward_multiplier": 217.77,
+      "orbit_mean_hours_between_duties": 23.23,
+      "orbit_duties_per_day": 1.03,
+      "ffg_revert_cost_eth": 8821223.0,
+      "ffg_security_ratio_vs_full_gasper_pct": 60.94,
+      "ten_pct_whale_voting_share_pct": 16.41,
+      "twenty_five_pct_cartel_voting_share_pct": 41.03
+    },
+    "Medium": {
+      "total_validators": 111168,
+      "total_stake_eth": 44399616,
+      "core_validators": 7168,
+      "core_stake_eth": 31114240,
+      "core_stake_share_pct": 70.08,
+      "smallest_core_validator_eth": 2048,
+      "non_core_validators": 104000,
+      "non_core_stake_eth": 13285376,
+      "orbit_sampled_per_epoch": 1024,
+      "expected_orbit_stake_per_epoch_eth": 130809.9,
+      "orbit_share_of_epoch_voting_weight_pct": 0.419,
+      "orbit_sampling_prob_per_epoch": 0.009846153846153846,
+      "orbit_reward_multiplier": 101.56,
+      "orbit_mean_hours_between_duties": 10.83,
+      "orbit_duties_per_day": 2.22,
+      "ffg_revert_cost_eth": 10415017.0,
+      "ffg_security_ratio_vs_full_gasper_pct": 70.37,
+      "ten_pct_whale_voting_share_pct": 14.21,
+      "twenty_five_pct_cartel_voting_share_pct": 35.53
+    },
+    "High": {
+      "total_validators": 11568,
+      "total_stake_eth": 44023295,
+      "core_validators": 7168,
+      "core_stake_eth": 42660095,
+      "core_stake_share_pct": 96.9,
+      "smallest_core_validator_eth": 575,
+      "non_core_validators": 4400,
+      "non_core_stake_eth": 1363200,
+      "orbit_sampled_per_epoch": 1024,
+      "expected_orbit_stake_per_epoch_eth": 317253.8,
+      "orbit_share_of_epoch_voting_weight_pct": 0.738,
+      "orbit_sampling_prob_per_epoch": 0.23272727272727273,
+      "orbit_reward_multiplier": 4.3,
+      "orbit_mean_hours_between_duties": 0.46,
+      "orbit_duties_per_day": 52.36,
+      "ffg_revert_cost_eth": 14325783.0,
+      "ffg_security_ratio_vs_full_gasper_pct": 97.62,
+      "ten_pct_whale_voting_share_pct": 10.24,
+      "twenty_five_pct_cartel_voting_share_pct": 25.61
+    }
+  },
+  "defect_2_sub_core_consolidation_paradox": {
+    "Low": {
+      "32_ETH": {
+        "split_32eth_keys": 1,
+        "split_annual_cv_pct": 5.11,
+        "split_p01_relative_yield_pct": 88.3,
+        "merged_single_key_cv_pct": 5.22,
+        "merged_p01_relative_yield_pct": 87.77,
+        "variance_inflation_ratio_when_consolidated": 1.04
+      },
+      "128_ETH": {
+        "split_32eth_keys": 4,
+        "split_annual_cv_pct": 2.54,
+        "split_p01_relative_yield_pct": 93.87,
+        "merged_single_key_cv_pct": 5.03,
+        "merged_p01_relative_yield_pct": 88.83,
+        "variance_inflation_ratio_when_consolidated": 3.91
+      },
+      "512_ETH": {
+        "split_32eth_keys": 16,
+        "split_annual_cv_pct": 1.31,
+        "split_p01_relative_yield_pct": 97.02,
+        "merged_single_key_cv_pct": 5.15,
+        "merged_p01_relative_yield_pct": 88.3,
+        "variance_inflation_ratio_when_consolidated": 15.52
+      }
+    },
+    "Medium": {
+      "32_ETH": {
+        "split_32eth_keys": 1,
+        "split_annual_cv_pct": 3.57,
+        "split_p01_relative_yield_pct": 92.01,
+        "merged_single_key_cv_pct": 3.56,
+        "merged_p01_relative_yield_pct": 91.76,
+        "variance_inflation_ratio_when_consolidated": 0.99
+      },
+      "128_ETH": {
+        "split_32eth_keys": 4,
+        "split_annual_cv_pct": 1.77,
+        "split_p01_relative_yield_pct": 95.84,
+        "merged_single_key_cv_pct": 3.51,
+        "merged_p01_relative_yield_pct": 92.13,
+        "variance_inflation_ratio_when_consolidated": 3.92
+      },
+      "512_ETH": {
+        "split_32eth_keys": 16,
+        "split_annual_cv_pct": 0.88,
+        "split_p01_relative_yield_pct": 97.97,
+        "merged_single_key_cv_pct": 3.54,
+        "merged_p01_relative_yield_pct": 91.76,
+        "variance_inflation_ratio_when_consolidated": 16.08
+      }
+    }
+  },
+  "defect_3_whale_slashing_shelter": {
+    "operator_stake_eth": 2048,
+    "core_consolidated_active_eth_per_epoch": 2048.0,
+    "orbit_split_64x32_expected_active_eth_per_epoch": 9.4,
+    "single_epoch_fault_exposure_reduction_pct": 99.54,
+    "core_1epoch_fault_expected_slash_eth": 31.22,
+    "orbit_split_1epoch_fault_expected_slash_eth": 0.1434,
+    "orbit_split_64keys_annual_reward_cv_pct": 0.64
+  },
+  "defect_4_lumpy_penalties_and_droughts": {
+    "home_staker_uptime_pct": 99.7,
+    "gasper_99_7_uptime_net_yield_pct": 99.51,
+    "pq_orbit_single_missed_duty_net_wipeout_days": 1.57,
+    "pq_orbit_99_7_uptime_mean_net_yield_pct": 99.47,
+    "pq_orbit_99_7_uptime_p01_net_yield_pct": 87.61,
+    "pq_orbit_99_7_uptime_worst_trial_net_yield_pct": 82.47,
+    "prob_at_least_2_unlucky_misses_in_246_offline_epochs_pct": 30.7,
+    "lazy_40pct_uptime_expected_net_yield_pct": 2.5,
+    "healthy_100pct_online_median_annual_max_drought_hours": 146.7,
+    "healthy_100pct_online_prob_72h_drought_per_year_pct": 100.0,
+    "healthy_100pct_online_prob_120h_drought_per_year_pct": 87.9
+  },
+  "defect_5_preregistration_cliff": {
+    "5pct_unregistered_non_core": {
+      "unregistered_validators": 11150,
+      "unregistered_stake_eth": 852160.0,
+      "wasted_dead_orbit_seats_per_epoch": 51.2,
+      "bricked_proposer_slots_pct_of_all_blocks": 1.96,
+      "guaranteed_missed_blocks_per_day": 141.3,
+      "unregistered_solo_annual_principal_bleed_pct": 2.12
+    },
+    "10pct_unregistered_non_core": {
+      "unregistered_validators": 22300,
+      "unregistered_stake_eth": 1704320.0,
+      "wasted_dead_orbit_seats_per_epoch": 102.4,
+      "bricked_proposer_slots_pct_of_all_blocks": 3.92,
+      "guaranteed_missed_blocks_per_day": 282.6,
+      "unregistered_solo_annual_principal_bleed_pct": 2.12
+    },
+    "15pct_unregistered_non_core": {
+      "unregistered_validators": 33450,
+      "unregistered_stake_eth": 2556480.0,
+      "wasted_dead_orbit_seats_per_epoch": 153.6,
+      "bricked_proposer_slots_pct_of_all_blocks": 5.89,
+      "guaranteed_missed_blocks_per_day": 423.8,
+      "unregistered_solo_annual_principal_bleed_pct": 2.12
+    }
+  },
+  "defect_6_networking_and_storage": {
+    "gloas_heze_attestation_deadline_sec": 3.0,
+    "gossipsub_mesh_fanout_peers": 8,
+    "steady_8k_block_sig_kb": 563.2,
+    "catchup_1024_block_sig_kb": 2252.8,
+    "home_15mbps_first_hop_upload_sec_steady_8k": 2.91,
+    "home_15mbps_first_hop_upload_sec_steady_16k": 5.32,
+    "home_15mbps_first_hop_upload_sec_catchup_1024": 10.12,
+    "datacenter_1gbps_first_hop_upload_sec_catchup_1024": 0.152,
+    "annual_unpruned_sig_storage_tb_at_8k": 1.48,
+    "annual_unpruned_sig_storage_tb_at_16k": 2.96
+  },
+  "defects_7_and_8_new_spec_findings": {
+    "proposer_inclusion_reward_32eth_orbit_sig_gwei": 1168,
+    "proposer_inclusion_reward_2048eth_core_sig_gwei": 74797,
+    "proposer_inclusion_reward_8192eth_core_sig_gwei": 299190,
+    "core_8192_vs_solo_32_reward_per_byte_ratio": 256.2,
+    "orbit_inclusion_rate_pct_under_backlog_congestion": 0.0,
+    "core_32eth_equiv_epoch_reward_gwei": 8181,
+    "orbit_32eth_expected_epoch_reward_gwei_with_double_floor": 8180.99,
+    "integer_truncation_drift_bps": -0.01,
+    "backlog_16k_2miss_orbit_included_of_192": 0,
+    "backlog_8k_2miss_total_sigs": 768
+  }
+}
