@@ -279,26 +279,71 @@ right on cryptography:
   reward for Orbit attestations** by the Orbit duty multiplier (Section 5.4)
   eliminates the `256×` inclusion-reward asymmetry *without* shifting solo-staker
   income onto rare block proposals.
-- **Dynamic Finality / Long-Epoch Gasper (`dynamic-finality` branch) & Rolling
-  Multi-Epoch Finality**: Because scaling a 32 ETH validator's single-epoch FFG
-  vote to `~17,000 ETH` violates Casper accountable safety (only `32 ETH` is
-  actually slashable!), preserving **100% (`~14.8M ETH`) slashable finality**
-  without `leanVM` requires letting every active validator sign once across a
-  longer window (~100–200 slots = ~40–80 min finality). Note that
-  `dynamic-finality` *still* requires Compact-Block signature reconstruction,
-  witness pruning, and hibernation (at `ATTESTER_CAP_PER_SLOT = 6,250`, raw
-  signatures would be `13.75 MB/slot`, exceeding `MAX_PAYLOAD_SIZE`!).
+### 3.3 Dynamic Finality (`dynamic-finality` Branch): Verified Cycle & Finality Estimates
 
-### 3.3 Cross-Architecture Tradeoff Matrix
+Because scaling a 32 ETH validator's single-epoch FFG vote to `~17,000 ETH`
+violates Casper accountable safety (only `32 ETH` is slashable), preserving
+**100% (`~14.8M ETH`) slashable finality** requires cycling through the entire
+active validator set. In the sibling `dynamic-finality` branch, one full cycle
+is **1 dynamic epoch** of $L = \lceil V / C \rceil$ slots ($T_{\text{cycle}} = 12\text{ s} \times L$);
+standard Casper FFG `process_justification_and_finalization` justifies a
+checkpoint after **`1.0×` cycle (`1` epoch)**, finalizes a checkpoint after
+**`2.0×` cycles (`2` epochs)**, and finalizes an average mid-epoch transaction
+after **`2.5×` cycles (`2.5` epochs)** (`3.0×` worst-case).
 
-| Architecture | Ships Q1 2027 (No `leanVM`)? | Finality Latency | FFG Slashable Revert Cost | Solo Staker Finality Voice | 32 ETH Entry & APR Parity | Sub-Core Consolidation Incentive | Home Proposer 3.0s Upload Safety | Spec & Fork-Choice Complexity |
+Crucially, the `dynamic-finality` prototype's `ATTESTER_CAP_PER_SLOT = 6,250`
+(`48–64 min` checkpoint finality at `750k–1M` validators) **implicitly assumes
+`leanVM` aggregation**: without `leanVM`, `6,250` raw `leanXMSS` signatures per
+12-second block would be **`11.06–13.11 MiB` (`11.6–13.8 MB`) of signatures per
+block** (`> MAX_PAYLOAD_SIZE = 10 MiB`) and ~45–50 MB/slot of GossipSub vote
+traffic. Under realistic **unaggregated** `leanXMSS` carrying capacities, cycling
+through today's **`~750,000` validators** (`742,248` active on Dec 5, 2026)
+stretches finality into **many hours**:
+
+| Steady Carrying Capacity $C$ (`sigs / 12s block`) | Raw Signature Payload / Block (`1,856–2,200 B`) | Network / Missed-Slot Regime (`jvm-libp2p` & Gloas `3.0s` cutoff) | **1 Full Cycle (`1` Epoch)** at `750k` Validators | **Checkpoint Finality (`2` Epochs)** | **Average Tx Finality (`2.5` Epochs)** | **Worst-Case Tx Finality (`3` Epochs)** |
+| :---: | :---: | :--- | :---: | :---: | :---: | :---: |
+| **`256`** | `0.45–0.54 MiB` | Conservative (`pq-orbit` 8k rate; `4×` catch-up room under `1,024` cap) | `2,930` slots = **`9.77 h`** | **`19.53 h`** | **`24.42 h`** *(>1 day)* | **`29.30 h`** |
+| **`500`** | `0.89–1.05 MiB` | **Realistic unaggregated sweet spot** (`2×` catch-up room under `~2 MiB` block ceiling) | `1,500` slots = **`5.00 h`** | **`10.00 h`** | **`12.50 h`** | **`15.00 h`** |
+| **`1,000`** | `1.77–2.10 MiB` | **Hard chunked ceiling** (`125 × 16 KiB` = `2.91s p99`; **0% catch-up room** after missed slot) | `750` slots = **`2.50 h`** | **`5.00 h`** | **`6.25 h`** | **`7.50 h`** |
+| **`2,000`** | `3.54–4.20 MiB` | **Fails P2P** (`9.17s p99` block; subnet vote gossip hits `6.22s p99` even with Compact Blocks) | `375` slots = **`1.25 h`** | **`2.50 h`** | **`3.13 h`** | **`3.75 h`** |
+| **`6,250`** *(branch default)* | `11.06–13.11 MiB` | **Requires `leanVM` aggregation** (`>10 MiB` `MAX_PAYLOAD_SIZE` unaggregated) | `120` slots = **`24.0 m`** | **`48.0 m`** | **`60.0 m`** | **`72.0 m`** |
+
+Even with `MaxEB = 8,192 ETH` consolidation, unaggregated `dynamic-finality` only
+approaches sub-hour finality after heavy stake merging:
+- **Low consolidation (`230,168` validators)**: **`3.07 h` ckpt / `3.84 h` avg**
+  at `C = 500` (`1.54 h` ckpt / `1.93 h` avg at `C = 1,000`).
+- **Medium consolidation (`111,168` validators)**: **`1.49 h` ckpt / `1.86 h` avg**
+  at `C = 500` (`44.8 m` ckpt / `56.0 m` avg at `C = 1,000`).
+- **Per-address consolidation floor (`36,507` validators @ `8,192` MaxEB)**:
+  **`29.6 m` ckpt / `37.0 m` avg** at `C = 500` (`14.8 m` ckpt / `18.5 m` avg at
+  `C = 1,000`).
+
+Moreover, running `5.0-hour` (`1,500`-slot) epochs at `750k` unconsolidated
+validators (`C = 500`, **`46.9×` longer** than a 32-slot epoch) triggers severe
+protocol side effects unless re-parameterized:
+1. **Per-slot LMD-GHOST weight drops `46.9×`** (`~29.6k ETH/slot` vs. `~1.39M
+   ETH/slot` today, weakening single-slot fork-choice reorg resistance).
+2. **ePBS builder payment lockup (`5–10 hours`)**: `builder_pending_payments`
+   settles once per `process_epoch` for the previous epoch, locking builder
+   liquidity for hours instead of `6.4–12.8 minutes`.
+3. **Epoch-denominated queues slow `46.9×`**: `MIN_VALIDATOR_WITHDRAWABILITY_DELAY`
+   (`256` epochs) stretches from `27.3 hours` to **`53.3 days`** (`104 days` at
+   `C = 256`), and per-epoch activation/exit/consolidation churn slows `46.9×`.
+4. **State & ring-buffer limits**: `ptc_window` (~4 epochs = `~6,000` slots)
+   adds `~24.6 MB` to `BeaconState`, and for $C \le 183$ sigs/slot ($2L \ge
+   8,192 = \text{SLOTS\_PER\_HISTORICAL\_ROOT}$), early `previous_epoch`
+   attestations fail `state.slot - data.slot < SLOTS_PER_HISTORICAL_ROOT`.
+
+### 3.4 Cross-Architecture Tradeoff Matrix
+
+| Architecture | Ships Q1 2027 (No `leanVM`)? | Finality Latency (No `leanVM` @ `750k` $\rightarrow$ Consolidated) | FFG Slashable Revert Cost | Solo Staker Finality Voice | 32 ETH Entry & APR Parity | Sub-Core Consolidation Incentive | Home Proposer 3.0s Upload Safety | Spec & Fork-Choice Complexity |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **`pq-fast/gloas-min` (`Top-16k` + 90% Reserve)** | Yes | 12.8 min | ~85–98% *(with `8192` MaxEB)* | **0%** (excluded) | **Closed entry; -10% CL APR** | Strong (`+10%` cliff at seat bar) | Needs chunking + compact blocks | Medium *(seat churn + reserve)* |
-| **Baseline `pq-orbit` (`7,168` Core + `1,024` Orbit)** | Yes | 12.8 min | 60.9–70.4% (`8.8–10.4M ETH`) | **0.30%** (sidelined) | Open; 100% APR *(threatened by tax)* | **Broken (`3.9×–16×` worse variance)** | **Fails (`2.9–10.1s` > `3.0s`)** | **Low** |
-| **Solo-Friendly `pq-orbit` (`7,168` Core + `3,072` PPS Orbit)** | **Yes** | **12.8 min** | **62.6–72.8% (`9.3–10.9M ETH`)** | **5.14%** (`18.3×` baseline) | **Open; exact 100% APR (`0 bps` tax)** | **Aligned (`0.91×–0.95×` variance)** | **Safe (`0.53–0.57s` < `3.0s`)** | **Low-Medium** |
-| **Dynamic Finality (`dynamic-finality` + Compact Blocks)** | **Yes** | ~45–65 min | **100% (`~14.8M ETH`)** | **100% preserved** | **Open; exact 100% APR** | Neutral / shortens epoch | Safe *with* compact blocks | **Medium-High** *(branch schedules)* |
-| **Rolling Multi-Epoch FFG Finality** | Yes | ~25–51 min | **~95–100%** | **100% preserved** | Open; exact 100% APR | Neutral | Safe *with* compact blocks | Medium |
-| **Operator-Key Delegation (`1` PQ Key / Operator)** | Tight / H1 2027 | 12.8 min | **~98–100%** | **100% preserved** | Open; exact 100% APR | Per-operator key grouping | Safe *with* compact blocks | **High** *(delegation + slashing)* |
+| **`pq-fast/gloas-min` (`Top-16k` + 90% Reserve)** | Yes | **12.8 min** *(ckpt)* / 16.0 min *(avg)* | ~85–98% *(with `8192` MaxEB)* | **0%** (excluded) | **Closed entry; -10% CL APR** | Strong (`+10%` cliff at seat bar) | Needs chunking + compact blocks | Medium *(seat churn + reserve)* |
+| **Baseline `pq-orbit` (`7,168` Core + `1,024` Orbit)** | Yes | **12.8 min** *(ckpt)* / 16.0 min *(avg)* | 60.9–70.4% (`8.8–10.4M ETH`) | **0.30%** (sidelined) | Open; 100% APR *(threatened by tax)* | **Broken (`3.9×–16×` worse variance)** | **Fails (`2.9–10.1s` > `3.0s`)** | **Low** |
+| **Solo-Friendly `pq-orbit` (`7,168` Core + `3,072` PPS Orbit)** | **Yes** | **12.8 min** *(ckpt)* / 16.0 min *(avg)* | **62.6–72.8% (`9.3–10.9M ETH`)** | **5.14%** (`18.3×` baseline) | **Open; exact 100% APR (`0 bps` tax)** | **Aligned (`0.91×–0.95×` variance)** | **Safe (`0.53–0.57s` < `3.0s`)** | **Low-Medium** |
+| **Dynamic Finality (`dynamic-finality`, no `leanVM`, `C=500–1k`)** | Yes | **`5.0–10.0 h` ckpt (`6.25–12.5 h` avg)** @ 750k $\rightarrow$ `0.5–3.1 h` consolidated *(~48–64 m only **with** `leanVM`)* | **100% (`~14.8M ETH`)** | **100% preserved** | **Open; exact 100% APR** | Shortens epoch globally | Safe *with* compact blocks | **Medium-High** *(branch schedules + queue re-scaling)* |
+| **Rolling Multi-Epoch FFG Finality (no `leanVM`, `C=500–1k`)** | Yes | **`5.0–10.0 h`** @ 750k $\rightarrow$ `0.5–3.1 h` consolidated | **~95–100%** | **100% preserved** | Open; exact 100% APR | Shortens finality window | Safe *with* compact blocks | Medium |
+| **Operator-Key Delegation (`1` PQ Key / Operator)** | Tight / H1 2027 | **12.8 min** *(ckpt)* / 16.0 min *(avg)* | **~98–100%** | **100% preserved** | Open; exact 100% APR | Per-operator key grouping | Safe *with* compact blocks | **High** *(delegation + slashing)* |
 
 ---
 
