@@ -154,7 +154,7 @@ blocks:
 - **The unmodeled home-proposer & CPU gap**: Nashatyrev's `2.91s p99` result
   explicitly assumes **(a) a 10 Gbit pool node originates the block at `t = 0s`**
   and **(b) `0 ms` CPU time for verifying ~1,000 `leanXMSS` signatures**. When a
-  home staker on `15–25 Mbps` *uplink* originates `2,000 KiB` across $D = 4\text{–}8$
+  home staker on `15–25 Mbps` *uplink* originates `2,000 KiB` across `D = 4–8`
   mesh peers, uplink serialization alone consumes `2.6s–10.1s`—guaranteeing
   missed/orphaned proposals unless redundant signature bytes are stripped from
   early-slot block gossip (Section 5.3).
@@ -241,7 +241,7 @@ right on cryptography:
   4. *Shared exit-churn bottleneck & low-stake seat freeze*: Reserve exits
      consume the attesting set's exit churn (a reserve exit wave stalls Core
      exits), and `process_seat_updates` freezes completely whenever attesting
-     stake averages $\le 128\text{ ETH/seat}$.
+     stake averages `<= 128 ETH/seat`.
 - **Major cryptographic & fork-choice strengths in `pq-fast/gloas-min` that
   `pq-orbit` should adopt** *(detailed in Section 5.8)*:
   - Pre-committed Merkle `VRFProof` RANDAO reveals (`36B XMSSPubkey + 36B
@@ -253,7 +253,7 @@ right on cryptography:
     `has_payload_vote_margin`).
 
 ### 3.2 Evaluating Other Core-Dev Suggestions (Dec 8 Discussion)
-- **Forced in-protocol consolidation of withdrawal addresses with $N \ge 100$
+- **Forced in-protocol consolidation of withdrawal addresses with `N >= 100`
   validators (`Luca | Vero`)**: Would merge ~670k institutional validators down
   to ~20k without relying on voluntary coordination, *but* (a) still hits the
   `~36.5k–50k` per-address floor (still over an 8k–16k budget without excluding
@@ -285,7 +285,7 @@ Because scaling a 32 ETH validator's single-epoch FFG vote to `~17,000 ETH`
 violates Casper accountable safety (only `32 ETH` is slashable), preserving
 **100% (`~14.8M ETH`) slashable finality** requires cycling through the entire
 active validator set. In the sibling `dynamic-finality` branch, one full cycle
-is **1 dynamic epoch** of $L = \lceil V / C \rceil$ slots ($T_{\text{cycle}} = 12\text{ s} \times L$);
+is **1 dynamic epoch** of `L = ceil(V / C)` slots (`T_cycle = 12s * L`);
 standard Casper FFG `process_justification_and_finalization` justifies a
 checkpoint after **`1.0×` cycle (`1` epoch)**, finalizes a checkpoint after
 **`2.0×` cycles (`2` epochs)**, and finalizes an average mid-epoch transaction
@@ -300,7 +300,7 @@ traffic. Under realistic **unaggregated** `leanXMSS` carrying capacities, cyclin
 through today's **`~750,000` validators** (`742,248` active on Dec 5, 2026)
 stretches finality into **many hours**:
 
-| Steady Carrying Capacity $C$ (`sigs / 12s block`) | Raw Signature Payload / Block (`1,856–2,200 B`) | Network / Missed-Slot Regime (`jvm-libp2p` & Gloas `3.0s` cutoff) | **1 Full Cycle (`1` Epoch)** at `750k` Validators | **Checkpoint Finality (`2` Epochs)** | **Average Tx Finality (`2.5` Epochs)** | **Worst-Case Tx Finality (`3` Epochs)** |
+| Steady Carrying Capacity `C` (`sigs / 12s block`) | Raw Signature Payload / Block (`1,856–2,200 B`) | Network / Missed-Slot Regime (`jvm-libp2p` & Gloas `3.0s` cutoff) | **1 Full Cycle (`1` Epoch)** at `750k` Validators | **Checkpoint Finality (`2` Epochs)** | **Average Tx Finality (`2.5` Epochs)** | **Worst-Case Tx Finality (`3` Epochs)** |
 | :---: | :---: | :--- | :---: | :---: | :---: | :---: |
 | **`256`** | `0.45–0.54 MiB` | Conservative (`pq-orbit` 8k rate; `4×` catch-up room under `1,024` cap) | `2,930` slots = **`9.77 h`** | **`19.53 h`** | **`24.42 h`** *(>1 day)* | **`29.30 h`** |
 | **`500`** | `0.89–1.05 MiB` | **Realistic unaggregated sweet spot** (`2×` catch-up room under `~2 MiB` block ceiling) | `1,500` slots = **`5.00 h`** | **`10.00 h`** | **`12.50 h`** | **`15.00 h`** |
@@ -330,19 +330,19 @@ protocol side effects unless re-parameterized:
    (`256` epochs) stretches from `27.3 hours` to **`53.3 days`** (`104 days` at
    `C = 256`), and per-epoch activation/exit/consolidation churn slows `46.9×`.
 4. **State & ring-buffer limits**: `ptc_window` (~4 epochs = `~6,000` slots)
-   adds `~24.6 MB` to `BeaconState`, and for $C \le 183$ sigs/slot ($2L \ge
-   8,192 = \text{SLOTS\_PER\_HISTORICAL\_ROOT}$), early `previous_epoch`
+   adds `~24.6 MB` to `BeaconState`, and for `C <= 183` sigs/slot (`2 * L >=
+   8,192 = SLOTS_PER_HISTORICAL_ROOT`), early `previous_epoch`
    attestations fail `state.slot - data.slot < SLOTS_PER_HISTORICAL_ROOT`.
 
 ### 3.4 Cross-Architecture Tradeoff Matrix
 
-| Architecture | Ships Q1 2027 (No `leanVM`)? | Finality Latency (No `leanVM` @ `750k` $\rightarrow$ Consolidated) | FFG Slashable Revert Cost | Solo Staker Finality Voice | 32 ETH Entry & APR Parity | Sub-Core Consolidation Incentive | Home Proposer 3.0s Upload Safety | Spec & Fork-Choice Complexity |
+| Architecture | Ships Q1 2027 (No `leanVM`)? | Finality Latency (No `leanVM` @ `750k` → Consolidated) | FFG Slashable Revert Cost | Solo Staker Finality Voice | 32 ETH Entry & APR Parity | Sub-Core Consolidation Incentive | Home Proposer 3.0s Upload Safety | Spec & Fork-Choice Complexity |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
 | **`pq-fast/gloas-min` (`Top-16k` + 90% Reserve)** | Yes | **12.8 min** *(ckpt)* / 16.0 min *(avg)* | ~85–98% *(with `8192` MaxEB)* | **0%** (excluded) | **Closed entry; -10% CL APR** | Strong (`+10%` cliff at seat bar) | Needs chunking + compact blocks | Medium *(seat churn + reserve)* |
 | **Baseline `pq-orbit` (`7,168` Core + `1,024` Orbit)** | Yes | **12.8 min** *(ckpt)* / 16.0 min *(avg)* | 60.9–70.4% (`8.8–10.4M ETH`) | **0.30%** (sidelined) | Open; 100% APR *(threatened by tax)* | **Broken (`3.9×–16×` worse variance)** | **Fails (`2.9–10.1s` > `3.0s`)** | **Low** |
 | **Solo-Friendly `pq-orbit` (`7,168` Core + `3,072` PPS Orbit)** | **Yes** | **12.8 min** *(ckpt)* / 16.0 min *(avg)* | **62.6–72.8% (`9.3–10.9M ETH`)** | **5.14%** (`18.3×` baseline) | **Open; exact 100% APR (`0 bps` tax)** | **Aligned (`0.91×–0.95×` variance)** | **Safe (`0.53–0.57s` < `3.0s`)** | **Low-Medium** |
-| **Dynamic Finality (`dynamic-finality`, no `leanVM`, `C=500–1k`)** | Yes | **`5.0–10.0 h` ckpt (`6.25–12.5 h` avg)** @ 750k $\rightarrow$ `0.5–3.1 h` consolidated *(~48–64 m only **with** `leanVM`)* | **100% (`~14.8M ETH`)** | **100% preserved** | **Open; exact 100% APR** | Shortens epoch globally | Safe *with* compact blocks | **Medium-High** *(branch schedules + queue re-scaling)* |
-| **Rolling Multi-Epoch FFG Finality (no `leanVM`, `C=500–1k`)** | Yes | **`5.0–10.0 h`** @ 750k $\rightarrow$ `0.5–3.1 h` consolidated | **~95–100%** | **100% preserved** | Open; exact 100% APR | Shortens finality window | Safe *with* compact blocks | Medium |
+| **Dynamic Finality (`dynamic-finality`, no `leanVM`, `C=500–1k`)** | Yes | **`5.0–10.0 h` ckpt (`6.25–12.5 h` avg)** @ 750k → `0.5–3.1 h` consolidated *(~48–64 m only **with** `leanVM`)* | **100% (`~14.8M ETH`)** | **100% preserved** | **Open; exact 100% APR** | Shortens epoch globally | Safe *with* compact blocks | **Medium-High** *(branch schedules + queue re-scaling)* |
+| **Rolling Multi-Epoch FFG Finality (no `leanVM`, `C=500–1k`)** | Yes | **`5.0–10.0 h`** @ 750k → `0.5–3.1 h` consolidated | **~95–100%** | **100% preserved** | Open; exact 100% APR | Shortens finality window | Safe *with* compact blocks | Medium |
 | **Operator-Key Delegation (`1` PQ Key / Operator)** | Tight / H1 2027 | **12.8 min** *(ckpt)* / 16.0 min *(avg)* | **~98–100%** | **100% preserved** | Open; exact 100% APR | Per-operator key grouping | Safe *with* compact blocks | **High** *(delegation + slashing)* |
 
 ---
@@ -368,8 +368,8 @@ and `MaxEB = 8,192 ETH`.
 - **Directly implied by the Ethlabs post**: The `8.82M ETH` FFG reversion cost,
   the `~0.3%` Orbit voting share, and the `1.66×` amplification of Core operators
   follow directly from the post's own figures (`26.6M ETH` Core + `83k ETH`
-  Orbit $\implies \frac{1}{3} \times 26.68\text{M} = 8.89\text{M ETH}$ and
-  $4.44\text{M} / 26.68\text{M} = 16.64\%$ for a 10% staker, which linearly
+  Orbit → `(1/3) × 26.68M = 8.89M ETH` and
+  `4.44M / 26.68M = 16.64%` for a 10% staker, which linearly
   maps a 25% total-stake cartel to **`41.6%`** of attesting stake). Orbit
   consensus weight *had* to be left unscaled because single-epoch virtual FFG
   weights are unbacked by slashable collateral and inject high random-sample
@@ -390,10 +390,10 @@ and `MaxEB = 8,192 ETH`.
   (Section 5.7) is required to avoid both failure modes.
 
 ### 4.2 Defect 2: The Sub-Core Consolidation Variance Paradox
-Under Uniform Orbit, every non-core validator is sampled at $p = N_{\text{orbit}} / N_{\text{pool}}$
-regardless of balance (`0.459%/epoch` in Low). Merging $k$ `32 ETH` keys into
-one $32k\text{ ETH}$ validator below the `2,048 ETH` Core cutoff reduces annual
-random draws $k$-fold while scaling per-duty stake $k$-fold:
+Under Uniform Orbit, every non-core validator is sampled at `p = N_orbit / N_pool`
+regardless of balance (`0.459%/epoch` in Low). Merging `k` `32 ETH` keys into
+one `32k ETH` validator below the `2,048 ETH` Core cutoff reduces annual
+random draws `k`-fold while scaling per-duty stake `k`-fold:
 
 | Operator Stake | Consolidation Scenario | Split `32 ETH` Keys (`CV%` / `p01` Yield) | Consolidated 1 Key (`CV%` / `p01` Yield) | Variance Inflation When Consolidated |
 | :--- | :--- | :---: | :---: | :---: |
@@ -432,7 +432,7 @@ of Orbit seats into dead weight (at 10% unregistered non-core stake), and
 unregistered validator is drawn as proposer and fails `process_randao`.
 
 ### 4.6 Defect 6: Home Proposer Upload Cliff & Historical NVMe Storage Bloat
-On a `15 Mbps` home uplink ($D = 8$ mesh peers), transmitting raw 2,200-byte
+On a `15 Mbps` home uplink (`D = 8` mesh peers), transmitting raw 2,200-byte
 signatures inside `SignedBeaconBlock` takes **`2.91s`** (steady 8k),
 **`5.32s`** (steady 16k), and **`10.12s`** (1,024-sig catch-up block) against
 Gloas's **`3.00s`** attestation deadline (`0.152s` on 1 Gbps datacenter links),
@@ -471,13 +471,13 @@ complemented by cryptographic hardening recommendations from `pq-fast/gloas-min`
 - **Mechanism** (`get_core_and_orbit_indices` in
   [`beacon-chain.md`](specs/_features/pq_orbit/beacon-chain.md)): After seating
   `CORE_ATTESTER_CAP`, any remaining validator with
-  $\text{EB}_i \cdot N_{\text{orbit}} \ge S_{\text{pool}}$ is promoted to
+  `EB_i * N_orbit >= S_pool` is promoted to
   deterministic Core duty so all Orbit pool members satisfy
-  $p_i = \frac{\text{EB}_i \cdot N_{\text{orbit}}}{S_{\text{pool}}} < 1$.
+  `p_i = (EB_i * N_orbit) / S_pool < 1`.
   Intersecting cumulative `EB_i * N_orbit` intervals across the RANDAO-shuffled
   pool with uniform grid points `offset + k * S_pool` selects *exact*
-  $N_{\text{orbit}}$ distinct validators without replacement at exact inclusion
-  probability $p_i$, paid single-division `Uint256` multiplier
+  `N_orbit` distinct validators without replacement at exact inclusion
+  probability `p_i`, paid single-division `Uint256` multiplier
   `S_pool / (EB_i * N_orbit)`.
 - **Impact**: Completely eliminates the `3.91×–16.08×` sub-Core consolidation
   variance penalty (`0.91×–0.95×`) while preserving 100.00% APR parity.
@@ -615,5 +615,5 @@ Reproduced via `python simulations/pq_orbit_baseline_sim.py` and
    - Lookahead-checked zero-downtime maintenance (`drain-for-maintenance` during
      the >98% of epochs where an Orbit validator has no duty).
    - Duty-based health alerts (`orbit_missed_streaks` + p2p sync status rather
-     than "no attestation in $N$ hours") so 2–5 day Poisson sampling intervals
+     than "no attestation in `N` hours") so 2–5 day Poisson sampling intervals
      never trigger false alarms.

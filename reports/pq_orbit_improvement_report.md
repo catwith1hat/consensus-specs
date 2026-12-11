@@ -55,12 +55,12 @@ compared directly against [`simulations/baseline_results.json`](../simulations/b
   `get_flag_index_deltas` ([`beacon-chain.md`](../specs/_features/pq_orbit/beacon-chain.md)).
 * **Mechanism:** Replaces uniform-by-validator-count Orbit sampling with Madow
   systematic probability-proportional-to-size (`PPS`) sampling without replacement:
-  1. Any non-core validator with $\text{EB}_i \cdot N_{\text{orbit}} \ge S_{\text{pool}}$
+  1. Any non-core validator with `EB_i * N_orbit >= S_pool`
      is deterministically promoted to every-epoch duty so all remaining pool
-     validators satisfy $p_i = \frac{\text{EB}_i \cdot N_{\text{orbit}}}{S_{\text{pool}}} < 1$.
+     validators satisfy `p_i = (EB_i * N_orbit) / S_pool < 1`.
   2. Cumulative `EB_i * N_orbit` intervals across the RANDAO-shuffled pool are
      intersected with uniform grid points `offset + k * S_pool`, selecting
-     *exact* `N_orbit` distinct validators with exact inclusion probability $p_i$
+     *exact* `N_orbit` distinct validators with exact inclusion probability `p_i`
      and single-division `Uint256` inverse-probability reward multiplier
      `S_pool / (EB_i * N_orbit)`.
   3. Because Compact Blocks (Fix 6) eliminate the early-slot upload burst,

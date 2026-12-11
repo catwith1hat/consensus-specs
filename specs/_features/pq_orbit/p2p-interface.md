@@ -31,7 +31,7 @@
 Because Heze/Gloas enforces a 3.0-second attestation deadline
 (`ATTESTATION_DUE_BPS_GLOAS = 2500`), re-broadcasting 256 to 1,024 raw
 2,200-byte `leanXMSS` signatures inside `SignedBeaconBlock` saturates
-residential upload links (2.9s–10.1s at 15 Mbps across $D = 8$ GossipSub peers)
+residential upload links (2.9s–10.1s at 15 Mbps across `D = 8` GossipSub peers)
 and appends 1.48–2.96 TB/year of historical witness data.
 
 Solo-Friendly PQ-Orbit separates block propagation and historical storage from

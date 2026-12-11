@@ -85,10 +85,10 @@ post-quantum hash-based `leanXMSS` signatures (~2.2 KB each) without relying on
    address (`compute_activation_exit_epoch` lookahead).
 2. **Smooth stake-proportional systematic Orbit (`Orbit-Proper`)**: After
    assigning the top `CORE_ATTESTER_CAP` validators, remaining PQ-active
-   validators are sampled without replacement with exact probability $p_i =
-   \\min(1, \\text{EB}_i \\cdot N_{\\text{orbit}} / S\_{\\text{pool}})$ via
-   Madow systematic quota sampling and paid exact inverse-probability rewards,
-   eliminating the sub-Core consolidation variance paradox.
+   validators are sampled without replacement with exact probability
+   `p_i = min(1, (EB_i * N_orbit) / S_pool)` via Madow systematic quota sampling
+   and paid exact inverse-probability rewards, eliminating the sub-Core
+   consolidation variance paradox.
 3. **Proposer inclusion reward parity & Orbit block-space reserve**: Proposer
    attestation-inclusion rewards are scaled by the attester's Orbit duty
    multiplier so 32 ETH Orbit signatures carry economic parity per byte with

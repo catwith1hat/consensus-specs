@@ -56,7 +56,7 @@ Core seats:
 Because baseline Orbit samples non-core validators **uniformly by validator count**
 regardless of effective balance, any staker below the `2,048 ETH` Core cutoff who
 consolidates multiple `32 ETH` validators reduces their independent random draws
-per year from $82,125 \times k$ to $82,125$:
+per year from `82,125 * k` to `82,125`:
 
 | Staker Size | Scenario | Split `32 ETH` Keys (`CV%` / `p01` Yield) | Consolidated 1 Key (`CV%` / `p01` Yield) | Variance Inflation |
 | :--- | :--- | :---: | :---: | :---: |
@@ -123,7 +123,7 @@ unregistered validators remain in `get_active_validator_indices` with an empty
 Heze inherits Gloas's tightened ePBS attestation deadline:
 `ATTESTATION_DUE_BPS_GLOAS = 2500` (**3.00 seconds** into the 12-second slot).
 Because `BeaconBlockBody` embeds raw 2,200-byte signatures directly, a proposer
-fanning out a block across $D = 8$ GossipSub mesh peers over a **15 Mbps**
+fanning out a block across `D = 8` GossipSub mesh peers over a **15 Mbps**
 asymmetric residential upload link faces severe serialization delay:
 
 * **Steady-state 8k attesters (`563.2 KB` sigs + `120 KB` base):** **2.91s**
