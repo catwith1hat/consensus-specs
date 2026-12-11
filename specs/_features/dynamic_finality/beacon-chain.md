@@ -6,6 +6,7 @@
 
 - [Introduction](#introduction)
 - [Configuration](#configuration)
+  - [Cycle and finality estimates](#cycle-and-finality-estimates)
 - [Types](#types)
   - [New `EpochStartSlots`](#new-epochstartslots)
   - [Modified `ProposerIndices`](#modified-proposerindices)
@@ -92,17 +93,65 @@ Gloas are still available.
 | `ATTESTER_CAP_PER_SLOT` | `Uint64(6250)` |
 
 The cap is a fork parameter. It must be positive and at most
-`MAX_COMMITTEES_PER_SLOT * MAX_VALIDATORS_PER_COMMITTEE`. The mainnet experiment
-uses 6,250 as an illustrative value. With one million active validators, it
-gives 160 slots per epoch. At 12 seconds per slot, two such epochs span 64
-minutes. Actual finality depends on participation, vote inclusion, and the
-lengths of the epochs traversed. The cap needs benchmarks of leanXMSS signing,
-verification, aggregation, and bandwidth before calibration.
+`MAX_COMMITTEES_PER_SLOT * MAX_VALIDATORS_PER_COMMITTEE`. The mainnet preset
+retains `6,250` as an illustrative **aggregated (`leanVM`)** cap, not an
+unaggregated raw-signature cap: `6,250` unaggregated `leanXMSS` signatures
+(`1,856–2,200` bytes each) would add `11.06–13.11 MiB` (`11.6–13.8 MB`) of raw
+signature bytes to every 12-second block—exceeding `MAX_PAYLOAD_SIZE` (`10 MiB`)
+and generating ~45–50 MB/slot of GossipSub attestation traffic.
 
-Longer epochs also increase the size of the slot-indexed proposer, PTC, and
-builder payment windows. The epoch index adds one slot number to the state per
-completed epoch. Checkpoint roots for the two voting epochs are kept throughout
-their lifetimes even when they age out of the slot root ring.
+### Cycle and finality estimates
+
+One full pass through `V` active validators spans one dynamic epoch of
+`L = ceil(V / ATTESTER_CAP_PER_SLOT)` slots (`12 * L` seconds at 12 seconds per
+slot). Because `process_justification_and_finalization` continues to execute at
+epoch boundaries:
+
+- `1.0x` cycle (`1` epoch): every active validator is assigned once; the epoch
+  checkpoint is justified at epoch end (assuming >=2/3 target participation
+  lands before the boundary).
+- `2.0x` cycles (`2` epochs): best-case checkpoint finality.
+- `2.5x` cycles (`2.5` epochs): average mid-epoch block/transaction finality
+  (`0.5` epoch to reach the next checkpoint boundary plus `2.0` epochs to
+  finalize it).
+- `3.0x` cycles (`3` epochs): worst-case normal block finality (block proposed
+  immediately after a checkpoint boundary).
+
+For today's `~750,000` active validators (`742,248` on mainnet as of December
+2026\) and 12-second slots:
+
+| Carrying capacity (sigs/block) | Raw signature bytes/block | Network and missed-slot regime                                              | 1 cycle (1 epoch)    | Checkpoint finality (2 epochs) | Average tx finality (2.5 epochs) | Worst-case tx finality (3 epochs) |
+| ------------------------------ | ------------------------- | --------------------------------------------------------------------------- | -------------------- | ------------------------------ | -------------------------------- | --------------------------------- |
+| 256 sigs/slot                  | 0.45–0.54 MiB             | Unaggregated conservative (4x catch-up room under 1,024-sig cap)            | 2,930 slots (9.77 h) | 5,860 slots (19.53 h)          | 7,325 slots (24.42 h)            | 8,790 slots (29.30 h)             |
+| 500 sigs/slot                  | 0.89–1.05 MiB             | Unaggregated realistic target (2x catch-up room under ~2 MiB block ceiling) | 1,500 slots (5.00 h) | 3,000 slots (10.00 h)          | 3,750 slots (12.50 h)            | 4,500 slots (15.00 h)             |
+| 1,000 sigs/slot                | 1.77–2.10 MiB             | Unaggregated chunked ceiling (125 x 16 KiB = 2.91s p99; 0% catch-up room)   | 750 slots (2.50 h)   | 1,500 slots (5.00 h)           | 1,875 slots (6.25 h)             | 2,250 slots (7.50 h)              |
+| 2,000 sigs/slot                | 3.54–4.20 MiB             | Exceeds unaggregated P2P budget (9.17s p99 block; 6.22s p99 subnet votes)   | 375 slots (1.25 h)   | 750 slots (2.50 h)             | 938 slots (3.13 h)               | 1,125 slots (3.75 h)              |
+| 6,250 sigs/slot                | 11.06–13.11 MiB           | Requires `leanVM` aggregation (>10 MiB unaggregated; 64 min ckpt @ 1M vals) | 120 slots (24.0 m)   | 240 slots (48.0 m)             | 300 slots (60.0 m)               | 360 slots (72.0 m)                |
+
+Without `leanVM`, reducing finality below one hour requires substantial stake
+consolidation (`MaxEB = 8,192 ETH`):
+
+| Active validator count                                  | 500 sigs/slot (1 cycle / 2-ep ckpt / 2.5-ep avg) | 1,000 sigs/slot (1 cycle / 2-ep ckpt / 2.5-ep avg) |
+| ------------------------------------------------------- | ------------------------------------------------ | -------------------------------------------------- |
+| 750,000 (unconsolidated mainnet)                        | 5.00 h / 10.00 h / 12.50 h                       | 2.50 h / 5.00 h / 6.25 h                           |
+| 230,168 (low consolidation)                             | 1.54 h (92 m) / 3.07 h / 3.84 h                  | 46.2 m / 1.54 h (92 m) / 1.93 h                    |
+| 111,168 (medium consolidation)                          | 44.6 m / 1.49 h (89 m) / 1.86 h                  | 22.4 m / 44.8 m / 56.0 m                           |
+| 36,507 (per-withdrawal-address floor @ 8,192 ETH MaxEB) | 14.8 m / 29.6 m / 37.0 m                         | 7.4 m / 14.8 m / 18.5 m                            |
+
+Longer epochs also stretch epoch-denominated protocol mechanics and slot-indexed
+state windows (`proposer_lookahead`, `ptc_window`, and
+`builder_pending_payments`): at `500` sigs/slot and `750,000` validators
+(`1,500` slots = `5.0 hours` per epoch, `46.9x` a 32-slot epoch), per-slot
+LMD-GHOST weight drops `46.9x` (`~0.067%` of active stake per slot),
+`process_builder_pending_payments` delays builder payouts for `5–10 hours`,
+`MIN_VALIDATOR_WITHDRAWABILITY_DELAY` (`256` epochs) spans `53.3 days`
+(`104.2 days` at `256` sigs/slot), per-epoch churn slows `46.9x` unless scaled
+with epoch length, `ptc_window` (~4 epochs) holds `~6,000` committees
+(`~24.6 MB`), and caps `<= 183` sigs/slot
+(`2 * L >= SLOTS_PER_HISTORICAL_ROOT = 8,192`) cause early `previous_epoch`
+attestations to age out of `state.block_roots`. Checkpoint roots for the two
+voting epochs are kept throughout their lifetimes even when they age out of the
+slot root ring.
 
 ## Types
 
