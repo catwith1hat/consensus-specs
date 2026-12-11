@@ -17,6 +17,7 @@ from eth_consensus_specs.test.helpers.forks import (
     is_post_fulu,
     is_post_gloas,
     is_post_heze,
+    is_post_pq_orbit,
 )
 from eth_consensus_specs.test.helpers.fulu.state import (
     initialize_proposer_lookahead,
@@ -160,6 +161,8 @@ def create_genesis_state(spec, validator_balances, activation_threshold, builder
             state.previous_epoch_participation.append(spec.ParticipationFlags(0b0000_0000))
             state.current_epoch_participation.append(spec.ParticipationFlags(0b0000_0000))
             state.inactivity_scores.append(spec.Uint64(0))
+        if is_post_pq_orbit(spec):
+            state.validator_pq_pubkeys.append(spec.PQPubkey())
 
     # Set genesis validators root for domain separation and chain versioning
     state.genesis_validators_root = spec.hash_tree_root(state.validators)

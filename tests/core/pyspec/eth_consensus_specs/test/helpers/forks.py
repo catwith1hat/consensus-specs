@@ -12,6 +12,7 @@ from .constants import (
     GLOAS,
     HEZE,
     PHASE0,
+    PQ_ORBIT,
     PREVIOUS_FORK_OF,
 )
 
@@ -62,6 +63,10 @@ def is_post_gloas(spec):
 
 def is_post_heze(spec):
     return is_post_fork(spec.fork, HEZE)
+
+
+def is_post_pq_orbit(spec):
+    return is_post_fork(spec.fork, PQ_ORBIT)
 
 
 def is_post_eip7805(spec):

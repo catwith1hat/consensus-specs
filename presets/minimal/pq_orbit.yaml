@@ -1,0 +1,29 @@
+# Minimal preset - PQ-Orbit
+
+# Gwei values
+# ---------------------------------------------------------------
+# 2**13 * 10**9 (= 8,192,000,000,000) Gwei
+MAX_EFFECTIVE_BALANCE_PQ_ORBIT: 8192000000000
+
+# Attester selection
+# ---------------------------------------------------------------
+# [customized] 14 validators (7/8 of 16 per epoch)
+CORE_ATTESTER_CAP: 14
+# [customized] 2 validators (1/8 of 16 per epoch)
+ORBIT_ATTESTER_CAP: 2
+
+# Post-quantum cryptography (leanXMSS)
+# ---------------------------------------------------------------
+# 2,200 bytes (24-byte header + 52 * 32-byte WOTS chains + 16 * 32-byte Merkle path)
+PQ_SIGNATURE_SIZE: 2200
+# 2**4 (= 16) levels
+PQ_MERKLE_TREE_HEIGHT: 16
+# 52 base-4 Winternitz chains (48 message digits + 4 checksum digits)
+PQ_WOTS_CHAINS: 52
+
+# Max operations per block
+# ---------------------------------------------------------------
+# [customized] 2**5 (= 32) attestations
+MAX_ATTESTATIONS_PQ_ORBIT: 32
+# [customized] 2**5 (= 32) unaggregated PQ signatures
+MAX_ATTESTATION_SIGNATURES_PER_BLOCK: 32
