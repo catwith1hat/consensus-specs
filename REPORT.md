@@ -56,53 +56,63 @@ Two rapid core-dev iterations emerged between December 8 and December 10, 2026:
 
 Compared to `Top-N + Reserve`, `pq-orbit` avoids turning solo stakers into
 passive second-class pensioners and keeps 32 ETH entry open. **However,
-implementing and simulating baseline `pq-orbit` atop Heze/Gloas reveals seven
-major defects**:
+implementing and simulating baseline `pq-orbit` atop Heze/Gloas reveals eight
+coupled defects**:
 
-1. **Finality security drop (`-39.1%`), `0.3%` Orbit weight & a 25%-cartel
-   `PROPOSER_SCORE_BOOST` dilemma *(Directly implied by the Ethlabs post +
-   fork-choice translation)***: As directly implied—and numerically stated—in
-   the `pq-orbit` post (*"reverting finality would cost about 8.8M ETH, down
-   from about 14.3M ETH today"* and *"a top staker [with] 10% of the stake ...
-   would own 16.6% of the attesting stake"*), Orbit votes count only at their
-   raw balance (`~78–83k ETH/epoch`), collapsing `223,000` non-core validators
-   (`17.04M ETH`) to **`0.296%`** of epoch voting weight and amplifying a 25%
-   total-stake cartel to **`41.03%`** of slot committee weight. When translated
-   into Heze's `fork-choice.md`, calibrating `calculate_committee_fraction` to
-   the selected committee lets a 25% cartel exceed `PROPOSER_SCORE_BOOST = 40%`
-   and unilaterally reorg solo proposers (whereas leaving it on total active
-   stake causes proposer boost to explode past `138%+` of a slot whenever Core
-   stake is unconsolidated).
+1. **Unconsolidated finality security drop (`-39.1%`), `0.3%` Orbit weight & a
+   25%-cartel `PROPOSER_SCORE_BOOST` dilemma *(Directly implied by the Ethlabs
+   post when consolidation stalls + fork-choice translation)***: As directly
+   implied—and numerically stated—in the `pq-orbit` post (*"reverting finality
+   would cost about 8.8M ETH, down from about 14.3M ETH today"* and *"a top
+   staker [with] 10% of the stake ... would own 16.6% of the attesting stake"*),
+   Orbit votes count only at their raw balance. **When consolidation incentives
+   are weak or missing** (Low scenario: `223,000` unconsolidated non-core
+   validators holding `17.04M ETH`), non-core stake collapses to **`0.296%`**
+   (`~78–83k ETH/epoch`) of voting weight and a 25% total-stake cartel reaches
+   **`41.03%`** of slot weight—exceeding `PROPOSER_SCORE_BOOST = 40%` if
+   `calculate_committee_fraction` tracks selected attesters (whereas leaving it
+   on total active stake makes boost explode past `138%+` of a slot).
+   Conversely, **when consolidation incentives work**, `81%–91%` of that
+   `17.04M ETH` merges into Core (and/or higher-weight PPS Orbit seats),
+   restoring **`93.4%–98.9%`** epoch voting stake (`13.83–14.64M ETH` FFG revert
+   cost) and dropping a 25% cartel back to **`25.3%–26.8%` (`<< 40%`)**.
 2. **Sub-Core consolidation variance paradox (`3.91×–16.08×` variance
    inflation)**: Uniform-by-validator-count Orbit sampling actively punishes any
    operator below `2,048 ETH` who consolidates (`4 × 32 → 128 ETH` quadruples
    reward variance; `16 × 32 → 512 ETH` multiplies variance `16×`).
-3. **Whale slashing-shelter asymmetry (`99.54%` single-epoch fault reduction)**:
-   A `2,048 ETH` operator staying split across `64 × 32 ETH` Orbit validators
+3. **Whale `32 ETH` slashing-shelter asymmetry (`99.54%` fault reduction)**: A
+   `2,048 ETH` operator staying split across `64 × 32 ETH` Orbit validators
    earns ~100% expected APR (`0.64%` annual CV) while cutting 1-epoch accidental
    signer fault slashing exposure from `31.22 ETH` to **`0.143 ETH`**—tempting
    designers to impose an Orbit APR "consolidation tax" that would directly
    penalize 32 ETH solo stakers.
-4. **Lumpy `218×` single-miss penalty shock & 6-day monitoring droughts**: A
+4. **Negative private incentive to consolidate `>2,048 ETH` (capping Core at
+   `33.1%` of stake if whales stop at `2,048 ETH`)**: Merging `4 × 2,048 ETH →
+   1 × 8,192 ETH` yields **`0.00 bps`** base APR gain and **`0.00%`** Core
+   variance gain, *loses* **`-4.43 bps/yr`** of `0x02` auto-compounding by
+   pinning at the `8,192 ETH` `MaxEB` ceiling on Day 1, and suffers a **`16.0×`
+   higher** quadratic self-correlated slashing penalty (`4.54 ETH` vs. `0.28 ETH`)
+   and **`4.32×` larger** single-key fault loss (`45.72 ETH` vs. `10.58 ETH`).
+5. **Lumpy `218×` single-miss penalty shock & 6-day monitoring droughts**: A
    single 6.4-minute overlap between a brief residential ISP blip and a sampled
    Orbit duty wipes out **`1.57` full days** of net earnings (`99.7%`-uptime
    home staker `p01` net yield drops to **`87.61%`**), while **100%** of
    100%-online healthy solo nodes experience **≥72-hour** zero-attestation
    droughts every year (median annual max drought: **`146.7 hours` / `6.1
    days`**).
-5. **Pre-fork preregistration cliff & systemic bricked proposer slots
+6. **Pre-fork preregistration cliff & systemic bricked proposer slots
    *(Critical)***: Blocking post-fork registration while leaving unregistered
    validators active with an empty `PQPubkey()` inflicts `-2.12%/yr` principal
    bleed, wastes `10%` of Orbit seats, and **bricks `3.92%` of all Ethereum
    blocks (`282.6 blocks/day` at 10% missed registrations)** on `process_randao`.
-6. **Home proposer upload cliff vs. Gloas's 3.0s deadline & NVMe bloat
+7. **Home proposer upload cliff vs. Gloas's 3.0s deadline & NVMe bloat
    *(Critical)***: Against Gloas/Heze's **`3.00s`** attestation deadline
    (`ATTESTATION_DUE_BPS_GLOAS = 2500`), even `125 × 16 KiB` message chunking
    (`jvm-libp2p` simulations: `2.91s p99` receive time on `50/25 Mbps` home
    nodes *when a 10 Gbit pool proposes*) fails when a **home staker on `15–25
    Mbps` uplink is the block proposer** (`2.91s–10.12s` first-hop serialization
    alone), while raw signatures write **`1.48–2.96 TB/year`** to SSDs.
-7. **`256.2×` anti-Orbit proposer inclusion starvation *(Critical)***: Unscaled
+8. **`256.2×` anti-Orbit proposer inclusion starvation *(Critical)***: Unscaled
    `get_base_reward` in `process_attestation` pays **`1,168 Gwei`** to include a
    2,200-byte `32 ETH` Orbit signature vs. **`299,190 Gwei`** for an `8,192 ETH`
    Core signature (`256.2×/byte`), causing rational builders to drop **100%
@@ -388,6 +398,25 @@ and `MaxEB = 8,192 ETH`.
     `REORG_PARENT_WEIGHT_THRESHOLD` hits **`552%`**, breaking late-block reorgs).
   Decoupling `compute_proposer_score` from `calculate_committee_fraction`
   (Section 5.7) is required to avoid both failure modes.
+- **Causal coupling to consolidation incentives (`17.04M ETH` only collapses
+  when consolidation stalls)**: Per `nakamoto.kyne.eu` (`32,626` distinct
+  withdrawal addresses, of which `24,636` single-validator `32 ETH` addresses
+  hold just `~0.79M ETH` = `1.8%` of all stake), almost all of the `17.04–17.79M
+  ETH` outside Core in Low consolidation belongs to multi-validator entities.
+  When effective `>2,048 ETH` and sub-Core consolidation incentives exist:
+  1. **`81%–91%` (`~13.8–15.5M ETH`) moves directly into Core (`100%` voting
+     weight every epoch)**: At `nakamoto.kyne.eu`'s strict per-address limit
+     (`36,507` total validators at `MaxEB = 8,192 ETH`), `7,168` Core seats hold
+     `~41.14M ETH` (`92.7%` of all stake) and only `~3.25M ETH` remains outside
+     Core (`1.59M ETH` in High), restoring **`93.4%–98.9%`** epoch voting stake
+     (`13.83–14.64M ETH` FFG revert cost) and cutting a 25% cartel's slot share
+     to **`25.3%–26.8%` (`<< 40%`)**.
+  2. **Even if all `17.79M ETH` remained outside Core**, consolidating `223k`
+     sub-Core keys down to `~12k` keys raises sampled Orbit weight from
+     `81.7k ETH` (`0.31%`) to **`1.52M ETH` (`5.4%`)** at `1,024` Orbit seats
+     and **`4.55M ETH` (`14.6%`)** at `3,072` Orbit seats (`13.66M ETH` /
+     `33.9%` at `9,216` Orbit seats). Defect 1 is therefore an urgent warning
+     that `pq-orbit` *must* get consolidation incentives right (Defects 2–4).
 
 ### 4.2 Defect 2: The Sub-Core Consolidation Variance Paradox
 Under Uniform Orbit, every non-core validator is sampled at `p = N_orbit / N_pool`
@@ -402,7 +431,7 @@ random draws `k`-fold while scaling per-duty stake `k`-fold:
 | **128 ETH** (`k = 4`) | Medium | **1.77%** / 95.84% | **3.51%** / 92.13% | **3.92× higher variance** |
 | **512 ETH** (`k = 16`) | Medium | **0.88%** / 97.97% | **3.54%** / 91.76% | **16.08× higher variance** |
 
-### 4.3 Defect 3: Whale Slashing-Shelter Asymmetry & the "Consolidation Tax" Trap
+### 4.3 Defect 3: Whale `32 ETH` Slashing-Shelter Asymmetry & the "Consolidation Tax" Trap
 A `2,048 ETH` operator keeping `64 × 32 ETH` validators in the Orbit earns 100%
 expected APR (`0.64%` annual CV across 64 keys) while exposing only `9.40 ETH`
 per epoch instead of `2,048 ETH`—cutting expected 1-epoch accidental signer
@@ -412,7 +441,45 @@ deconsolidation griefing vector** to bloat the non-core pool. Trying to counter
 this by lowering Orbit APR taxes every 32 ETH solo staker who *cannot*
 self-consolidate to 2,048 ETH.
 
-### 4.4 Defect 4: Lumpy `218×` Offline Penalty Shock & Multi-Day Monitoring Droughts
+### 4.4 Defect 4: The `>2,048 ETH` Consolidation Tragedy of the Commons
+`pq-orbit` relies on large operators consolidating above today's `2,048 ETH`
+limit into `8,192 ETH` validators: if whales stop at `2,048 ETH`, `7,168` Core
+seats hold **at most `7,168 × 2,048 = 14.68M ETH` (`33.1%` of `44.39M ETH`)**,
+capping FFG revert cost near `~4.9M ETH`. Yet comparing `4 × 2,048 ETH` vs.
+`2 × 4,096 ETH` vs. `1 × 8,192 ETH` (`0x02` credentials, `3.00%` base APR over
+`82,125` epochs) reveals a **net negative private incentive** to merge `>2,048 ETH`:
+
+| Dimension (`8,192 ETH` Total Capital) | `4 × 2,048 ETH` | `2 × 4,096 ETH` | `1 × 8,192 ETH` (`8,192` MaxEB) | Private Incentive (`2,048 → 8,192 ETH`) |
+| :--- | :---: | :---: | :---: | :--- |
+| **Base CL + Proposer + MEV APR** | `100.00%` | `100.00%` | `100.00%` | **`0.00 bps`** (strictly linear in `EB`) |
+| **1-Yr Effective APY (`0x02` Hysteresis + Cap)** | **`3.0443%` (`+4.43 bps`)** | **`3.0449%` (`+4.49 bps`)** | **`3.0000%` (`+0.00 bps`)** | **`-4.43 bps/yr` (`-3.63 ETH/yr` lost compounding at cap!)** |
+| **Core Attestation Variance** | `0.00%` | `0.00%` | `0.00%` | **`0.00%`** (merely donates 3 Core seats to rivals) |
+| **Isolated 1-Key Initial Slash (`EB / 4096`)** | `0.500 ETH` | `1.000 ETH` | **`2.000 ETH`** | **`4.0×` worse** single-key initial penalty |
+| **Isolated 1-Key Self-Correlation (`3 * EB^2 / S`)** | `0.283 ETH` | `1.134 ETH` | **`4.536 ETH`** | **`16.0×` worse** quadratic self-correlation penalty |
+| **Isolated 1-Key Total Loss (incl. 36d exit bleed)** | **`10.58 ETH`** *(3 keys earn)* | **`21.73 ETH`** | **`45.72 ETH`** *(all exited)* | **`4.32×` worse** single-host failover blast radius |
+| **Operator-Initiated `VoluntaryExit` Size** | `2,048 ETH` (`8` churn ep) | `4,096 ETH` (`16` ep) | **`8,192 ETH`** (`32` ep) | **`4×` chunkier** exits & partial-withdrawal full-exit lockups |
+
+- **Zero seat-competition APR spread (`0.00 bps`)**: Under `pq-orbit`, Core and
+  Orbit pay identical expected APR (and even if spilled into Orbit, large
+  custodians with `20k–5M ETH` experience `<0.2%–0.5%` portfolio attestation CV
+  vs. `3–6%` irreducible MEV variance, while gaining zero-penalty maintenance
+  windows). Even under `pq-fast/gloas-min` (`-10%` Reserve cliff), mainnet can
+  form only `~16,001` `2,048 ETH` validators (`32.77M ETH`), so at `N = 16,384`
+  seats *every* `2,048 ETH` validator already fits without merging `>2,048 ETH`.
+- **`MaxEB` ceiling auto-compounding loss (`-4.43 bps/yr`)**: Raising `MaxEB` to
+  `8,192 ETH` lets `2,048 ETH` `0x02` validators auto-compound (`2,048 → 2,110
+  ETH` in Year 1; `4,096 ETH` adds only `+0.06 bps` faster hysteresis stepping),
+  whereas consolidating to `8,192 ETH` pins the validator at the cap on Day 1
+  and sweeps all rewards out uncompounded.
+- **Quadratic self-slashing & liquidity friction**: `process_slashings` includes
+  the validator's own `EB` inside `3 * sum(state.slashings)`, creating a `16×`
+  quadratic self-correlation jump (`0.283 → 4.536 ETH`) on isolated single-key
+  faults; pending partial withdrawals block full exits (`pending_balance_to_withdraw
+  == 0`); and `32 → 2,048 ETH` (`64×`) already captures **`98.44%`** of
+  `leanXMSS` keygen/state/signing savings (`2,048 → 8,192 ETH` saves only the
+  final `1.17%`).
+
+### 4.5 Defect 5: Lumpy `218×` Offline Penalty Shock & Multi-Day Monitoring Droughts
 - **99.70%-uptime home staker shock**: Across 246 offline epochs/year (brief
   ~19-minute ISP/power blips), standard Gasper delivers a deterministic
   `99.51%` net yield. Under baseline `pq-orbit`, each unlucky overlap wipes out
@@ -424,21 +491,21 @@ self-consolidate to 2,048 ETH.
   and **87.9%** experience ≥1 **≥120-hour (5-day)** drought (median annual max
   gap: **`146.7 hours` / `6.1 days`**).
 
-### 4.5 Defect 5: Pre-Fork Preregistration Cliff & Bricked Proposer Slots
+### 4.6 Defect 6: Pre-Fork Preregistration Cliff & Bricked Proposer Slots
 Leaving unregistered post-fork validators active with empty `PQPubkey()` while
 blocking post-fork registration causes `-2.12%/yr` principal bleed, turns `10%`
 of Orbit seats into dead weight (at 10% unregistered non-core stake), and
 **bricks `3.92%` of all Ethereum blocks (`282.6 blocks/day`)** whenever an
 unregistered validator is drawn as proposer and fails `process_randao`.
 
-### 4.6 Defect 6: Home Proposer Upload Cliff & Historical NVMe Storage Bloat
+### 4.7 Defect 7: Home Proposer Upload Cliff & Historical NVMe Storage Bloat
 On a `15 Mbps` home uplink (`D = 8` mesh peers), transmitting raw 2,200-byte
 signatures inside `SignedBeaconBlock` takes **`2.91s`** (steady 8k),
 **`5.32s`** (steady 16k), and **`10.12s`** (1,024-sig catch-up block) against
 Gloas's **`3.00s`** attestation deadline (`0.152s` on 1 Gbps datacenter links),
 while writing **`1.48–2.96 TB/year`** of raw signature witnesses to disk.
 
-### 4.7 Defect 7: `256.2×` Anti-Orbit Proposer Inclusion Starvation
+### 4.8 Defect 8: `256.2×` Anti-Orbit Proposer Inclusion Starvation
 Unscaled `get_base_reward` in `process_attestation` pays **`1,168 Gwei`** for a
 2,200-byte `32 ETH` Orbit signature vs. **`299,190 Gwei`** for an `8,192 ETH`
 Core signature (`256.2×/byte`), causing rational builders to evict **100%
@@ -563,6 +630,31 @@ also incorporate four orthogonal cryptographic cleanups prototyped in
    activating) so `store.justified_checkpoint` and `PQ_FORK_EPOCH` agree on the
    attesting set across the fork boundary.
 
+### 5.9 Aligning `>2,048 ETH` Whale Consolidation Incentives at `0.00 bps` Solo Cost
+To ensure the network actually converges from Low (`60%` Core stake) to the
+per-address/High consolidation equilibrium (`93.4%–98.9%` voting stake,
+`13.83–14.64M ETH` FFG revert cost) without relying on custodian altruism or
+taxing `32 ETH` Orbit solo stakers:
+1. **Decouple `MaxEB` auto-compounding headroom (`MaxEB = 16,384 ETH` for
+   `8,192 ETH` consolidations, or target `~7,000 ETH` merges under `8,192 ETH`)**:
+   Eliminates the `-4.43 bps/yr` `0x02` cap-truncation penalty on `8,192 ETH`
+   validators.
+2. **Exclude self-balance from `process_slashings` correlation
+   (`max(0, sum(state.slashings) - validator_eb)`)**: Removes the `16.0×`
+   quadratic self-correlation surcharge (`4.536 ETH` vs. `0.283 ETH`) on
+   isolated single-key operational faults while keeping 100% of correlated BFT
+   attack slashing intact.
+3. **Continuous `Orbit-Proper` duty scaling up to `MaxEB`
+   (`p_i = min(1, EB_i / EB_full)` with `EB_full ≈ 6,000–8,192 ETH`)**: Requires
+   consolidating near `8,192 ETH` (rather than `2,048 ETH`) to earn a
+   deterministic `p = 1.0`, `0%`-variance seat.
+4. **Core-only seat congestion rebate (`0.00 bps` impact on Orbit)**: Inside
+   Core *only*, assess a small per-seat congestion fee proportional to unused
+   seat capacity `(MaxEB - EB_i)` and rebate it pro-rata to Core stake (clamped
+   so Core APR `>=` Orbit APR at the cutoff), directly rewarding `4 × 2,048 →
+   1 × 8,192 ETH` merges for freeing 3 Core seats while leaving `32 ETH` Orbit
+   solo stakers untouched.
+
 ---
 
 ## 6. Master Before-vs-After Simulation Summary
@@ -607,10 +699,13 @@ Reproduced via `python simulations/pq_orbit_baseline_sim.py` and
    Transmitting 8-byte digests for pre-gossiped `SingleAttestation` signatures
    cuts block signature bytes by `99.6%` (`2.25 MB → 8.2 KB`), protecting home
    proposers and comfortably unlocking `10,240–16,384` attesters/epoch.
-3. **Use Madow Stake-Proportional Orbit (`Orbit-Proper`) + Duty-Scaled Slashing
-   Parity instead of an Orbit APR "consolidation tax".** This eliminates both
-   the mid-staker consolidation variance penalty and the whale deconsolidation
-   slashing/griefing shelter without taxing 32 ETH solo stakers.
+3. **Use Madow Stake-Proportional Orbit (`Orbit-Proper`), Duty-Scaled Slashing
+   Parity, and `>2,048 ETH` Whale Consolidation Alignment instead of an Orbit
+   APR "consolidation tax".** Combining PPS Orbit and duty-scaled slashing with
+   `MaxEB` compounding headroom (`16,384 ETH` or `~7,000 ETH` target merges),
+   self-excluded slashing correlation, and a Core-only seat congestion rebate
+   aligns consolidation incentives from `32 ETH` all the way to `8,192 ETH`—lifting
+   voting stake to `93.4%–98.9%` without taxing 32 ETH solo stakers.
 4. **Ship Orbit-aware validator tooling before testnet launch:**
    - Lookahead-checked zero-downtime maintenance (`drain-for-maintenance` during
      the >98% of epochs where an Orbit validator has no duty).
