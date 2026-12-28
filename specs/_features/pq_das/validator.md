@@ -10,7 +10,7 @@ This document specifies honest validator responsibilities for PQ-DAS:
 - Unaggregated `SingleAttestation` broadcast across `PQ_DAS_SUBNET_COUNT = 128`
   subnets (`compute_subnet_for_attestation`).
 - Secret VRF-audited block attestation packing (`compute_block_attestations`),
-  prioritizing PQ attestations first under the `1 - p^4` PQ reward curve.
+  prioritizing PQ attestations first under the `(1 - p^4) / 2` PQ reward curve.
 
 ## Constants
 

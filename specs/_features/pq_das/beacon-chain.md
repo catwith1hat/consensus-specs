@@ -21,9 +21,9 @@ PeerDAS-style subnet sampling to unaggregated post-quantum attestations:
   missed-slot rollover).
 - Cumulative on-chain Casper FFG rounds over 100% of active stake with a
   3-clause `is_slashable_attestation_data` predicate and `3 * S` timeout.
-- Smooth stake-weighted PQ onboarding incentive (`bonus(p) = 1 - p^4`, peaking
-  extra issuance at `p = 5^(-1/4) ~ 66.87%` and tapering from `+100%` to `0%`)
-  for both PQ attesters and block proposers.
+- Smooth stake-weighted PQ onboarding incentive (`bonus(p) = (1 - p^4) / 2`,
+  peaking extra issuance at `p = 5^(-1/4) ~ 66.87%` and tapering from `+50%` to
+  `0%`) for both PQ attesters and block proposers.
 - Sync committees (EIP-8390) and in-block `payload_attestations` removed;
   `voluntary_exits` and `bls_to_execution_changes` preserved (zero forced exits).
 
@@ -914,8 +914,8 @@ def get_block_audited_slot_range(state: BeaconState, parent_slot: Slot) -> Seque
 ```python
 def get_pq_reward_bonus_bps(state: BeaconState, epoch: Epoch) -> Uint64:
     """
-    Return the smooth relative PQ reward boost in basis points (0..10,000):
-        bonus(p) = 1 - p^4
+    Return the smooth relative PQ reward boost in basis points (0..5,000):
+        bonus(p) = (1 - p^4) / 2
     where p is the active effective balance share of PQ validators at ``epoch``.
     Peak extra issuance occurs at p = 5^(-1/4) (~66.87%), strictly above 2/3.
     """
@@ -930,7 +930,7 @@ def get_pq_reward_bonus_bps(state: BeaconState, epoch: Epoch) -> Uint64:
     pq_increments = min(Uint64(pq_balance // EFFECTIVE_BALANCE_INCREMENT), total_increments)
     q = pq_increments * PQ_BONUS_SCALE // total_increments
     q4 = (q * q * q * q) // (PQ_BONUS_SCALE * PQ_BONUS_SCALE * PQ_BONUS_SCALE)
-    return saturating_sub(PQ_BONUS_SCALE, q4)
+    return saturating_sub(PQ_BONUS_SCALE, q4) // Uint64(2)
 ```
 
 #### New `apply_pq_bonus`
