@@ -12,6 +12,7 @@ submission model, adversarial test suite, and audit fixes.
 | [`beacon-chain.md`](./beacon-chain.md) | Core STF: dual BLS/`leanXMSS` + depth-32 VRF crypto, dynamic `S` secret VRF auditing, cumulative Casper FFG, 3-clause slashing, Curve B rewards, live EIP-8483 EL requests |
 | [`fork.md`](./fork.md) | Single-fork `upgrade_to_pq_das` directly from Gloas (`PQ_DAS_FORK_VERSION = 0xda500000`, zero forced exits) |
 | [`fork-choice.md`](./fork-choice.md) | `S`-scaled `PROPOSER_SCORE_BOOST`, multi-epoch FFG/FCR, gossip-only PTC margin defense, conservative sampled block abandonment, supernode FFG confirmation |
+| [`fast-confirmation.md`](./fast-confirmation.md) | Unsampled 128-subnet supernode FCR (`SupernodeFastConfirmationStore`, `on_supernode_single_attestation`, `on_supernode_fast_confirmation`, $\sqrt{k}$ sampling margin, rolling slashing evidence) |
 | [`p2p-interface.md`](./p2p-interface.md) | Static 128-subnet pool, slot-epoch gossip deduplication, dual-crypto global topic and Req/Resp verification |
 | [`validator.md`](./validator.md) | Dual signing helpers, VRF tree construction, PQ-prioritized block packing, honest attester/PTC duties, Beacon API dual-signature submission |
 | [`builder.md`](./builder.md) | Dual BLS/`leanXMSS` builder bid and execution payload envelope signing |
@@ -136,6 +137,15 @@ EIP-7685 execution request pattern ([`specs/heze/beacon-chain.md`](../../heze/be
     high-margin sampled block abandonment
     (`should_abandon_block_from_sampled_subnets`: `>= 80%` observed, `>= 70%`
     against), and supernode FFG confirmation (`is_supernode_ffg_confirmed`).
+- **Fast confirmation (`fast-confirmation.md`):**
+  `SupernodeFastConfirmationStore` ingests unsampled `SingleAttestation`
+  broadcasts across all 128 subnets via `on_supernode_single_attestation`
+  without mutating canonical `store.latest_messages`, immediately constructs
+  on-chain `AttesterSlashing` proofs on any 3-clause violation, tracks
+  1-epoch `>= 2/3` off-chain FFG justification (`supernode_justified_checkpoint`),
+  and runs `on_supernode_fast_confirmation` continuously across multi-epoch
+  on-chain FFG rounds using full-slot proposer boost plus a `sqrt(num_slots)`
+  finite-sample concentration margin (`0` when `S == 1`).
 - **Networking (`p2p-interface.md`):**
   Static pool of `PQ_DAS_SUBNET_COUNT = 128` attestation subnets
   (`SUBNETS_PER_NODE_PQ_DAS = 4`, `LEAN_NODE_DECOY_SUBNETS = 2`), removal of
@@ -157,12 +167,12 @@ make build
 pytest tests/core/pyspec/eth_consensus_specs/test/pq_das/ -v
 ```
 
-### Adversarial and red-team test suite (56 tests)
+### Adversarial and red-team test suite (63 tests)
 
 All tests live under
 [`tests/core/pyspec/eth_consensus_specs/test/pq_das/`](../../../tests/core/pyspec/eth_consensus_specs/test/pq_das/)
 and exercise real BLS12-381, real 160-bit `leanXMSS` (`py-lean-pq`), and
-per-validator distinct depth-32 SHAKE256 VRF trees (56/56 passing alongside
+per-validator distinct depth-32 SHAKE256 VRF trees (63/63 passing alongside
 Gloas non-regression tests and full `minimal` + `mainnet` pyspec builds):
 
 | Test module | Tests | Coverage |
@@ -174,6 +184,7 @@ Gloas non-regression tests and full `minimal` + `mainnet` pyspec builds):
 | [`test_ffg_and_slashing_adversarial.py`](../../../tests/core/pyspec/eth_consensus_specs/test/pq_das/test_ffg_and_slashing_adversarial.py) | 7 | 3-clause slashing (honest multi-epoch vs. equivocation/double/surround), cross-transition BLS+XMSS slashing, cumulative FFG and inactivity leak |
 | [`test_rewards_curve_b_adversarial.py`](../../../tests/core/pyspec/eth_consensus_specs/test/pq_das/test_rewards_curve_b_adversarial.py) | 4 | Curve B anchor points and overflow safety, `S`-scaled attester/proposer rewards vs. unboosted penalties, slashed 1x rule |
 | [`test_fork_choice_and_gossip_adversarial.py`](../../../tests/core/pyspec/eth_consensus_specs/test/pq_das/test_fork_choice_and_gossip_adversarial.py) | 7 | `S`-scaled proposer boost, gossip-only PTC margin, sampled block abandonment thresholds, supernode 2/3 confirmation, gossip validation |
+| [`test_fast_confirmation_adversarial.py`](../../../tests/core/pyspec/eth_consensus_specs/test/pq_das/test_fast_confirmation_adversarial.py) | 7 | Unsampled 128-subnet 12s FCR, zero lean-store mutation, continuous multi-epoch round confirmation, 3-clause slashing evidence generation, sampling margin, synchrony-loss revert |
 | [`test_red_team_spec_gaps.py`](../../../tests/core/pyspec/eth_consensus_specs/test/pq_das/test_red_team_spec_gaps.py) | 12 | Regression proofs for discovered protocol bugs plus empty-epoch resilience, reused builder slot clearing, backfilled envelopes, randomized chaos chain |
 
 ### Protocol bugs and spec gaps caught during adversarial auditing
@@ -189,3 +200,4 @@ Gloas non-regression tests and full `minimal` + `mainnet` pyspec builds):
 9. **Missing Gloas `execution_payload_availability` reset in `process_slot`:** Restored `state.execution_payload_availability[(state.slot + 1) % SLOTS_PER_HISTORICAL_ROOT] = Boolean(False)` prior to capturing `current_round_target_root`.
 10. **`BeaconState` `ACTIVE_FIELDS` width off-by-one:** Corrected `width=56` to `width=57` for the 11 appended PQ-DAS fields.
 11. **Out-of-range `ValidatorIndex` bounds checks:** Added explicit bounds checks in `is_valid_indexed_attestation` and `compute_block_attestations`.
+12. **Stale pre-outage re-confirmation after FCR synchrony loss:** Gated `find_supernode_latest_confirmed_descendant` in `get_supernode_latest_confirmed` on `get_block_epoch(store, confirmed_root) + 1 >= current_epoch` (with safe full-epoch reconfirmation restart for multi-epoch round recovery) so a broken-synchrony revert to `finalized_checkpoint` never immediately re-confirms stale pre-outage blocks.
