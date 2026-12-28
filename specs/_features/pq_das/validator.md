@@ -386,3 +386,47 @@ def get_payload_attestation_message_signature(
         data=bytes(bls.Sign(privkey, compute_signing_root(attestation.data, domain)))
     )
 ```
+
+## Ethereum Beacon APIs
+
+### Dual-signature attestation submission
+
+To keep validator client (VC) and remote-signer architectures simple during the
+hybrid BLS/PQ transition, a VC does not need to track on-chain
+`pq_activation_epoch` state or race EL-to-CL registration confirmations across
+chain reorgs.
+
+When posting attestations to a beacon node (e.g., via the Ethereum Beacon API
+`POST /eth/v2/beacon/pool/attestations` endpoint):
+
+1. **Validator client submission:** Once a validator holds both its legacy BLS
+   key and registered `leanXMSS` key material, the VC signs the identical
+   `AttestationData` with **both** BLS and `leanXMSS` (advancing its local
+   crash-safe monotonic `XMSSLeafCounter` by one leaf and enforcing its normal
+   EIP-3076 slashing-protection checks) and submits both signatures alongside
+   the attestation metadata to the beacon node.
+2. **Beacon node selection and broadcast:** Upon receiving the dual-signed
+   submission, the consensus-layer beacon node evaluates
+   `is_pq_validator(state.validators[attester_index], compute_epoch_at_slot(data.slot))`
+   against its current head `BeaconState`, selects the single consensus-active
+   signature (`xmss_signature` if PQ-active, `bls_signature` otherwise),
+   constructs the canonical `SingleAttestation`, and broadcasts **only** that
+   selected signature onto the target `beacon_attestation_{subnet_id}` P2P
+   subnet.
+3. **Transition lifecycle and safety:**
+   - Before PQ key registration, a legacy VC submits only the BLS signature.
+   - During the `PQ_ACTIVATION_DELAY_EPOCHS` window (and across any chain reorg
+     that shifts the registration block between epochs), dual submission lets
+     the beacon node transparently choose BLS on one branch and `leanXMSS` on
+     another with zero extra VC round-trips and zero risk of an `S`-multiplied
+     missed-audit penalty.
+   - Signing identical `AttestationData` under both BLS and `leanXMSS` is never
+     slashable (`data_1 == data_2`, and only one scheme is valid for a given
+     `(state, epoch)`).
+   - Once `pq_activation_epoch` is finalized, the VC MAY stop attaching the
+     legacy BLS signature and submit only the `leanXMSS` signature.
+
+*Note*: The same dual-signature VC-to-BN pattern optionally generalizes to
+other validator signing endpoints (`PayloadAttestationMessage`,
+`SignedProposerPreferences`, and `SignedBeaconBlock`) around a validator's
+`pq_activation_epoch` boundary.

@@ -86,6 +86,8 @@ def get_md_doc_paths(spec_fork: str) -> str:
             for root, _, files in os.walk(get_fork_directory(fork)):
                 filepaths = []
                 for filename in files:
+                    if filename == "README.md":
+                        continue
                     filepath = str(Path(root) / filename)
                     filepaths.append(filepath)
                 for filepath in sorted(filepaths, key=sort_key):
