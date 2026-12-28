@@ -15,12 +15,15 @@ from eth_consensus_specs.test.pq_das.helpers import (
 
 def test_curve_b_exact_anchor_points_and_strict_monotonicity():
     """
-    Verify Curve B integer-exact basis points:
+    Verify smooth ``bonus(p) = 1 - p^4`` integer-exact basis points:
       - 0%   -> 10,000 bps (+100.00%)
-      - 66%  -> ~2,964 bps (+29.64%)
-      - 80%  -> ~1,071 bps (+10.71%)
-      - 100% ->      0 bps ( +0.00%)
-      - Strictly monotonically decreasing from 0% to 100%!
+      - 50%  ->  9,375 bps ( +93.75%)
+      - 67%  ->  7,985 bps ( +79.85%)  <-- peak extra issuance (>66%!)
+      - 80%  ->  5,904 bps ( +59.04%)
+      - 90%  ->  3,439 bps ( +34.39%)
+      - 100% ->      0 bps (  +0.00%)
+      - Monotonically non-increasing from 0% to 100%, with peak of
+        ``p * bonus(p)`` strictly above 66% (at 67%)!
     """
     spec = get_pq_das_spec(fork_epoch=0)
     state = make_pq_das_state(spec, num_validators=100)
@@ -33,13 +36,21 @@ def test_curve_b_exact_anchor_points_and_strict_monotonicity():
         bps_values.append(bps)
 
     assert bps_values[0] == 10000
-    assert 2950 <= bps_values[66] <= 2975  # Exact: 2964 bps (+29.64%)
-    assert 1065 <= bps_values[80] <= 1080  # Exact: 1071 bps (+10.71%)
+    assert bps_values[50] == 9375
+    assert bps_values[67] == 7985  # Exact: 10000 - floor(6700^4 / 10^12) = 7985
+    assert bps_values[80] == 5904
+    assert bps_values[90] == 3439
     assert bps_values[100] == 0
 
-    # Strict monotonicity across all 100 adoption steps!
+    # Monotonically non-increasing across 0..100% (strictly decreasing once 400*p^3 >= 1, i.e., p >= 14%)
     for k in range(100):
-        assert bps_values[k] > bps_values[k + 1], f"Non-monotonic at {k}%: {bps_values[k]} <= {bps_values[k+1]}"
+        assert bps_values[k] >= bps_values[k + 1], f"Non-monotonic at {k}%: {bps_values[k]} < {bps_values[k+1]}"
+    for k in range(14, 100):
+        assert bps_values[k] > bps_values[k + 1], f"Not strictly decreasing at {k}%"
+
+    # Peak extra issuance k * bps[k] MUST occur strictly above 66% (exact p* = 5^(-1/4) ~ 66.87%)
+    peak_k = max(range(101), key=lambda k: k * bps_values[k])
+    assert peak_k == 67
 
 
 def test_curve_b_uint64_overflow_boundary_mainnet_scale():
@@ -81,12 +92,12 @@ def test_pq_attester_and_proposer_both_receive_s_times_curve_b_bonus():
     state = make_pq_das_state(spec, num_validators=64)  # S = 2
     leaves = LeafTracker()
 
-    # Register EXACTLY half the validators as PQ (50% PQ share -> ~5,454 bps bonus!)
+    # Register EXACTLY half the validators as PQ (50% PQ share -> exact 9,375 bps bonus!)
     for i in range(0, 64, 2):
         register_validator_pq_directly(spec, state, i, activate_immediately=True)
 
     bonus_bps = spec.get_pq_reward_bonus_bps(state, spec.Epoch(0))
-    assert 5400 <= int(bonus_bps) <= 5500
+    assert int(bonus_bps) == 9375
 
     # Advance through epoch 0 and epoch 1 (all online!)
     for s in range(1, 16):

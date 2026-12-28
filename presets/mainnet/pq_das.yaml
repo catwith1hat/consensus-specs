@@ -8,8 +8,8 @@ PTC_SIZE_PQ_DAS: 32
 TARGET_AUDITED_ATTESTERS_PER_EPOCH: 8192
 # 2**8 (= 256) max audit committees per slot
 MAX_COMMITTEES_PER_SLOT_PQ_DAS: 256
-# 3 rollover slots max per block
-MAX_AUDITED_SLOTS_PER_BLOCK: 3
+# 1 audited slot max per block (strict inclusion_delay == 1; no rollover)
+MAX_AUDITED_SLOTS_PER_BLOCK: 1
 # 3 * S epochs per FFG round timeout
 FFG_ROUND_TIMEOUT_MULTIPLIER: 3
 # 4 rounds before inactivity leak

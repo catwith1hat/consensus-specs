@@ -9,7 +9,7 @@ submission model, adversarial test suite, and audit fixes.
 
 | Document | Scope |
 | --- | --- |
-| [`beacon-chain.md`](./beacon-chain.md) | Core STF: dual BLS/`leanXMSS` + depth-32 VRF crypto, dynamic `S` secret VRF auditing, cumulative Casper FFG, 3-clause slashing, Curve B rewards, live EIP-8483 EL requests |
+| [`beacon-chain.md`](./beacon-chain.md) | Core STF: dual BLS/`leanXMSS` + depth-32 VRF crypto, dynamic `S` secret VRF auditing, cumulative Casper FFG, 3-clause slashing, `1 - p^4` PQ rewards, live EIP-8483 EL requests |
 | [`fork.md`](./fork.md) | Single-fork `upgrade_to_pq_das` directly from Gloas (`PQ_DAS_FORK_VERSION = 0xda500000`, zero forced exits) |
 | [`fork-choice.md`](./fork-choice.md) | `S`-scaled `PROPOSER_SCORE_BOOST`, multi-epoch FFG/FCR, gossip-only PTC margin defense, conservative sampled block abandonment, supernode FFG confirmation |
 | [`fast-confirmation.md`](./fast-confirmation.md) | Unsampled 128-subnet supernode FCR (`SupernodeFastConfirmationStore`, `on_supernode_single_attestation`, `on_supernode_fast_confirmation`, $\sqrt{k}$ sampling margin, rolling slashing evidence) |
@@ -91,15 +91,16 @@ EIP-7685 execution request pattern ([`specs/heze/beacon-chain.md`](../../heze/be
   `S = clamp(1, MAX_COMMITTEES_PER_SLOT_PQ_DAS, ceil(active_count / TARGET_AUDITED_ATTESTERS_PER_EPOCH))`
   committees per slot (`TARGET_AUDITED_ATTESTERS_PER_EPOCH = 8,192`, averaging
   ~256 validators per committee and shrinking automatically to `S = 1`).
-- **Secret proposer audit and strict rollover:**
+- **Secret proposer audit (strict single-slot, no rollover):**
   `get_proposer_audit_seed` derives an ungrindable 32-byte seed from the
   verified `randao_reveal` (VRF slot secret `proof[0]` for PQ proposers; BLS
   reveal + slot for legacy BLS proposers) under `DOMAIN_PQ_DAS_AUDIT`.
   `record_audited_slots` records `compute_audited_committee_index` for
-  `get_block_audited_slot_range(state, parent_slot)` (normally `[state.slot - 1]`,
-  rolling over up to `MAX_AUDITED_SLOTS_PER_BLOCK = 3` after missed slots).
-  Later blocks cannot include attestations for already-audited slots,
-  preventing wait-until-revealed shirking.
+  `get_block_audited_slot_range(state, parent_slot)` (strictly `[state.slot - 1]`
+  with `MAX_AUDITED_SLOTS_PER_BLOCK = 1` — no missed-slot rollover, keeping
+  block size constant and removing multi-slot reorg bounties). Later blocks
+  cannot include attestations for already-audited slots, preventing
+  wait-until-revealed shirking.
 - **3-clause `is_slashable_attestation_data`:**
   1. Same-epoch equivocation (`compute_epoch_at_slot(data_1.slot) == compute_epoch_at_slot(data_2.slot) and data_1 != data_2`),
   2. FFG double vote (`data_1.target.epoch == data_2.target.epoch` with differing `target.root` or `source`),
@@ -113,14 +114,15 @@ EIP-7685 execution request pattern ([`specs/heze/beacon-chain.md`](../../heze/be
   when elapsed epochs reach `get_max_ffg_round_epochs` (`1` if `S == 1`, else
   `3 * S`). `is_in_inactivity_leak` counts FFG rounds against
   `MIN_ROUNDS_TO_INACTIVITY_PENALTY = 4`.
-- **Rewards, Curve B, and builder settlement:**
+- **Rewards, `1 - p^4` PQ incentive curve, and builder settlement:**
   `get_flag_index_deltas` and `process_attestation` scale audited rewards and
   penalties by `entry.committee_count` (`S`), boosting PQ attester and proposer
-  rewards by Curve B (`get_pq_reward_bonus_bps`, `PQ_BONUS_SCALE = 10,000`,
-  `NUM = 12`, `DEN = 5`) while leaving penalties unboosted and slashed
-  validators at 1x per epoch. `process_builder_pending_payments` uses Gloas's
-  per-slot quorum for unsettled pre-fork payments (`previous_epoch < PQ_DAS_FORK_EPOCH`)
-  and 60% of the audited committee balance post-fork.
+  rewards by `bonus(p) = 1 - p^4` (`get_pq_reward_bonus_bps`,
+  `PQ_BONUS_SCALE = 10,000`, peaking extra issuance at `p = 5^(-1/4) ~ 66.87%`)
+  while leaving penalties unboosted and slashed validators at 1x per epoch.
+  `process_builder_pending_payments` uses Gloas's per-slot quorum for unsettled
+  pre-fork payments (`previous_epoch < PQ_DAS_FORK_EPOCH`) and 60% of the
+  audited committee balance post-fork.
 
 ### Fork choice, P2P, and Beacon API notes
 
@@ -180,9 +182,9 @@ Gloas non-regression tests and full `minimal` + `mainnet` pyspec builds):
 | [`test_fork_upgrade.py`](../../../tests/core/pyspec/eth_consensus_specs/test/pq_das/test_fork_upgrade.py) | 6 | Gloas-to-PQ-DAS upgrade invariants, zero forced exits, `proposer_lookahead` preservation, PTC truncation |
 | [`test_pq_registration_adversarial.py`](../../../tests/core/pyspec/eth_consensus_specs/test/pq_das/test_pq_registration_adversarial.py) | 6 | EIP-8483 `0x05`/`0x06` registration attacks, key collisions, `epoch + 2` boundary, direct PQ deposits, `0x00` rejection |
 | [`test_dual_crypto_adversarial.py`](../../../tests/core/pyspec/eth_consensus_specs/test/pq_das/test_dual_crypto_adversarial.py) | 7 | BLS downgrade prevention, mixed BLS+XMSS attestations, VRF proof forgery, voluntary exit domain separation |
-| [`test_audit_anti_shirking_adversarial.py`](../../../tests/core/pyspec/eth_consensus_specs/test/pq_das/test_audit_anti_shirking_adversarial.py) | 7 | Strict `inclusion_delay == 1` anti-shirking, wrong-committee rejection, missed-slot rollover cap (`MAX = 3`), signature caps |
+| [`test_audit_anti_shirking_adversarial.py`](../../../tests/core/pyspec/eth_consensus_specs/test/pq_das/test_audit_anti_shirking_adversarial.py) | 7 | Strict `inclusion_delay == 1` anti-shirking, wrong-committee rejection, single-slot cap (no missed-slot rollover), signature caps |
 | [`test_ffg_and_slashing_adversarial.py`](../../../tests/core/pyspec/eth_consensus_specs/test/pq_das/test_ffg_and_slashing_adversarial.py) | 7 | 3-clause slashing (honest multi-epoch vs. equivocation/double/surround), cross-transition BLS+XMSS slashing, cumulative FFG and inactivity leak |
-| [`test_rewards_curve_b_adversarial.py`](../../../tests/core/pyspec/eth_consensus_specs/test/pq_das/test_rewards_curve_b_adversarial.py) | 4 | Curve B anchor points and overflow safety, `S`-scaled attester/proposer rewards vs. unboosted penalties, slashed 1x rule |
+| [`test_rewards_curve_b_adversarial.py`](../../../tests/core/pyspec/eth_consensus_specs/test/pq_das/test_rewards_curve_b_adversarial.py) | 4 | `1 - p^4` PQ curve anchor points, >66% issuance peak, and overflow safety, `S`-scaled attester/proposer rewards vs. unboosted penalties, slashed 1x rule |
 | [`test_fork_choice_and_gossip_adversarial.py`](../../../tests/core/pyspec/eth_consensus_specs/test/pq_das/test_fork_choice_and_gossip_adversarial.py) | 7 | `S`-scaled proposer boost, gossip-only PTC margin, sampled block abandonment thresholds, supernode 2/3 confirmation, gossip validation |
 | [`test_fast_confirmation_adversarial.py`](../../../tests/core/pyspec/eth_consensus_specs/test/pq_das/test_fast_confirmation_adversarial.py) | 7 | Unsampled 128-subnet 12s FCR, zero lean-store mutation, continuous multi-epoch round confirmation, 3-clause slashing evidence generation, sampling margin, synchrony-loss revert |
 | [`test_red_team_spec_gaps.py`](../../../tests/core/pyspec/eth_consensus_specs/test/pq_das/test_red_team_spec_gaps.py) | 12 | Regression proofs for discovered protocol bugs plus empty-epoch resilience, reused builder slot clearing, backfilled envelopes, randomized chaos chain |

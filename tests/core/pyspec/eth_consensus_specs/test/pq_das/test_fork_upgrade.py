@@ -239,7 +239,7 @@ def test_mainnet_preset_constants_and_committee_scaling():
     assert mainnet.TARGET_AUDITED_ATTESTERS_PER_EPOCH == 8192
     assert mainnet.MAX_COMMITTEES_PER_SLOT_PQ_DAS == 256
     assert mainnet.PTC_SIZE_PQ_DAS == 32
-    assert mainnet.MAX_AUDITED_SLOTS_PER_BLOCK == 3
+    assert mainnet.MAX_AUDITED_SLOTS_PER_BLOCK == 1
     assert mainnet.MAX_ATTESTATION_SIGNATURES_PER_BLOCK == 1024
     assert mainnet.MAX_ATTESTER_SLASHING_SIGNATURES_PER_BLOCK == 128
     assert mainnet.config.PQ_DAS_SUBNET_COUNT == 128

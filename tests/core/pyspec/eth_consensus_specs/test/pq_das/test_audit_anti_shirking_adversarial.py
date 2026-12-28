@@ -136,8 +136,11 @@ def test_adversarial_wrong_committee_or_multi_committee_attestation_rejected():
 
 def test_missed_slot_rollover_3_slots_and_4th_slot_unpenalized():
     """
-    Miss 3 slots in a row (slots 2, 3, 4) -> Block 5 audits [2, 3, 4] (cap = MAX_AUDITED_SLOTS_PER_BLOCK = 3)
-    while slot 1 (4 slots back!) stays `audited == False` and its validators receive ZERO penalty at epoch end!
+    With ``MAX_AUDITED_SLOTS_PER_BLOCK == 1`` (no missed-slot rollover):
+    Miss 3 slots in a row (slots 2, 3, 4) -> Block 5 audits ONLY ``[4]``
+    (constant block size, zero reorg bounty!). Earlier missed slots (1, 2, 3)
+    stay ``audited == False`` and their validators receive ZERO unfair penalty
+    at epoch end. Attempting to pack slot 3 into Block 5 is strictly rejected!
     """
     spec = get_pq_das_spec(fork_epoch=0)
     state = make_pq_das_state(spec, num_validators=64)
@@ -148,67 +151,100 @@ def test_missed_slot_rollover_3_slots_and_4th_slot_unpenalized():
     assert bool(state.audited_slots[spec.SLOTS_PER_EPOCH + 0].audited)
 
     # Skip slots 2, 3, 4 -> Block 5 builds on parent_slot = 1!
-    # Audited range for Block 5 MUST be [2, 3, 4] (NOT slot 1!)
+    # Audited range for Block 5 MUST be strictly [4] (NO rollover of slots 1, 2, 3!)
     st5 = state.copy()
     spec.process_slots(st5, spec.Slot(5))
-    assert list(spec.get_block_audited_slot_range(st5, spec.Slot(1))) == [
-        spec.Slot(2),
-        spec.Slot(3),
-        spec.Slot(4),
+    assert list(spec.get_block_audited_slot_range(st5, spec.Slot(1))) == [spec.Slot(4)]
+
+    # Trying to include a rolled-over attestation from slot 3 in Block 5 MUST fail!
+    proposer5 = int(spec.get_beacon_proposer_index(st5))
+    randao5 = build_randao_reveal(spec, st5, proposer5)
+    seed5 = compute_expected_audit_seed(spec, st5, randao5, proposer5)
+    s3_comm = spec.compute_audited_committee_index(seed5, spec.Slot(3), spec.get_committee_count_per_slot(st5, spec.Epoch(0)))
+    s3_members = list(spec.get_beacon_committee(st5, spec.Slot(3), s3_comm))
+    s3_data = build_valid_attestation_data_for_slot(spec, st5, 3, 1)
+    s3_sigs = [
+        sign_consensus_message_validator(
+            spec, st5, int(v), 0, s3_data, spec.DOMAIN_BEACON_ATTESTER, LeafTracker()
+        )
+        for v in sorted(s3_members)
     ]
+    bad_rollover_att = spec.Attestation(
+        aggregation_bits=spec.AggregationBits(data=[True] * len(s3_members)),
+        data=s3_data,
+        signature=spec.ConsensusSignatures(data=s3_sigs),
+        committee_bits=spec.CommitteeBits(
+            data=[i == int(s3_comm) for i in range(spec.MAX_COMMITTEES_PER_SLOT_PQ_DAS)]
+        ),
+    )
+    bad_blk5 = build_signed_block(
+        spec, state, 5, leaves, custom_attestations=[bad_rollover_att], compute_state_root=False
+    )
+    with pytest.raises(AssertionError):
+        spec.process_block(st5.copy(), bad_blk5.message)
 
     blk5 = advance_chain_one_block(spec, state, 5, leaves)
-    assert len(blk5.message.body.attestations) == 3
-    assert {int(a.data.slot) for a in blk5.message.body.attestations} == {2, 3, 4}
+    assert len(blk5.message.body.attestations) == 1
+    assert {int(a.data.slot) for a in blk5.message.body.attestations} == {4}
 
-    # Slot 1 MUST remain audited=False; slots 2, 3, 4 MUST be audited=True!
-    assert not bool(state.audited_slots[spec.SLOTS_PER_EPOCH + 1].audited)
-    for s in (2, 3, 4):
-        assert bool(state.audited_slots[spec.SLOTS_PER_EPOCH + s].audited)
+    # Slots 1, 2, 3 MUST remain audited=False; slot 4 MUST be audited=True!
+    for s in (1, 2, 3):
+        assert not bool(state.audited_slots[spec.SLOTS_PER_EPOCH + s].audited)
+    assert bool(state.audited_slots[spec.SLOTS_PER_EPOCH + 4].audited)
 
     # Advance through epoch 1 end (slot 16) so epoch 0 rewards/penalties are settled
     for s in range(6, 16):
         advance_chain_one_block(spec, state, s, leaves)
 
-    # Check delta of every validator assigned to slot 1: NONE of them were audited in epoch 0,
-    # so get_flag_index_deltas at end of epoch 1 MUST assign 0 reward and 0 penalty to them!
-    slot1_vals = set()
-    for c_i in range(spec.get_committee_count_per_slot(state, spec.Epoch(0))):
-        slot1_vals.update(spec.get_beacon_committee(state, spec.Slot(1), spec.CommitteeIndex(c_i)))
+    # Validators assigned to un-audited slots (1, 2, 3) MUST receive 0 reward and 0 penalty!
+    unaudited_vals = set()
+    for missed_s in (1, 2, 3):
+        for c_i in range(spec.get_committee_count_per_slot(state, spec.Epoch(0))):
+            unaudited_vals.update(
+                spec.get_beacon_committee(state, spec.Slot(missed_s), spec.CommitteeIndex(c_i))
+            )
 
     for flag_idx in range(len(spec.PARTICIPATION_FLAG_WEIGHTS_PQ_DAS)):
         rewards, penalties = spec.get_flag_index_deltas(state, flag_idx)
-        for v in slot1_vals:
+        for v in unaudited_vals:
             assert rewards[v] == 0
             assert penalties[v] == 0
 
 
 def test_epoch_boundary_rollover_straddling_two_epochs():
     """
-    Miss slots 7 (last slot of epoch 0) and 8 (first slot of epoch 1);
-    Block 9 audits [6, 7, 8] straddling the epoch boundary!
-    Verify audited_slots ring buffer splits slots 6, 7 into previous_epoch slice
-    and slot 8 into current_epoch slice cleanly!
+    Verify epoch-boundary placement under strict single-slot auditing:
+      1. Block 8 (slot 8, epoch 1) audits slot 7 (last slot of epoch 0), storing it
+         in ``audited_slots[7]`` (the previous-epoch slice).
+      2. Block 9 (slot 9, epoch 1) audits slot 8 (first slot of epoch 1), storing it
+         in ``audited_slots[8]`` (the current-epoch slice).
+      3. On a branch where slot 8 is missed, Block 9 audits ONLY ``[8]`` (never
+         rolling over slot 7!), leaving ``audited_slots[7].audited == False``.
     """
     spec = get_pq_das_spec(fork_epoch=0)
     state = make_pq_das_state(spec, num_validators=64)
     leaves = LeafTracker()
 
-    # Build consecutive blocks up to slot 6 (audits slots 0..5)
-    for s in range(1, 7):
+    # Build consecutive blocks up to slot 7 (audits slots 0..6)
+    for s in range(1, 8):
         advance_chain_one_block(spec, state, s, leaves)
 
-    # Skip slots 7 and 8; build Block 9 (parent_slot = 6)
-    blk9 = advance_chain_one_block(spec, state, 9, leaves)
-    assert {int(a.data.slot) for a in blk9.message.body.attestations} == {6, 7, 8}
-
-    # Verify audited_slots ring buffer placement:
-    # Slots 0..7 of epoch 0 are in state.audited_slots[0:8]; slot 8 of epoch 1 is in state.audited_slots[8]
+    # Branch A: consecutive Block 8 -> Block 9 straddling epoch 0 -> epoch 1
+    st_consec = state.copy()
+    blk8 = advance_chain_one_block(spec, st_consec, 8, LeafTracker())
+    assert {int(a.data.slot) for a in blk8.message.body.attestations} == {7}
+    blk9 = advance_chain_one_block(spec, st_consec, 9, LeafTracker())
+    assert {int(a.data.slot) for a in blk9.message.body.attestations} == {8}
     for s in range(8):
-        entry = state.audited_slots[s]
+        entry = st_consec.audited_slots[s]
         assert bool(entry.audited) and int(entry.slot) == s
+    assert bool(st_consec.audited_slots[8].audited) and int(st_consec.audited_slots[8].slot) == 8
+
+    # Branch B: skip slot 8; Block 9 builds on parent_slot = 7 -> audits ONLY [8], NOT 7!
+    blk9_skip = advance_chain_one_block(spec, state, 9, leaves)
+    assert {int(a.data.slot) for a in blk9_skip.message.body.attestations} == {8}
+    assert not bool(state.audited_slots[7].audited)
     assert bool(state.audited_slots[8].audited) and int(state.audited_slots[8].slot) == 8
-    assert not bool(state.audited_slots[9].audited)
 
 
 def test_adversarial_duplicate_attestation_replay_in_same_block():

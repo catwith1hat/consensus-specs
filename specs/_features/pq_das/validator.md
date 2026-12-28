@@ -10,7 +10,7 @@ This document specifies honest validator responsibilities for PQ-DAS:
 - Unaggregated `SingleAttestation` broadcast across `PQ_DAS_SUBNET_COUNT = 128`
   subnets (`compute_subnet_for_attestation`).
 - Secret VRF-audited block attestation packing (`compute_block_attestations`),
-  prioritizing PQ attestations first under Curve B.
+  prioritizing PQ attestations first under the `1 - p^4` PQ reward curve.
 
 ## Constants
 
@@ -273,7 +273,7 @@ def compute_block_attestations(
 ) -> Sequence[Attestation]:
     """
     Pack valid secret-audited ``SingleAttestation``s for the block, ranking PQ
-    attesters ahead of BLS attesters (maximizing Curve B proposer rewards)
+    attesters ahead of BLS attesters (maximizing PQ proposer rewards)
     within ``MAX_ATTESTATION_SIGNATURES_PER_BLOCK`` and ``MAX_ATTESTATIONS_PQ_DAS``.
     """
     slashing_sigs = sum(
@@ -282,7 +282,7 @@ def compute_block_attestations(
     )
     signature_budget = saturating_sub(MAX_ATTESTATION_SIGNATURES_PER_BLOCK, Uint64(slashing_sigs))
 
-    # Rank PQ attesters ahead of BLS attesters to capture Curve B proposer bonus
+    # Rank PQ attesters ahead of BLS attesters to capture PQ proposer bonus
     prioritized = sorted(
         single_attestations,
         key=lambda s: (

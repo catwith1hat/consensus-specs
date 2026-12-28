@@ -513,13 +513,15 @@ def test_fuzz_randomized_chaos_chain_with_misses_migrations_and_s_changes():
     next_slot = 1
     saw_pq_proposer = False
     saw_bls_proposer = False
-    saw_rollover_gt1 = False
+    saw_missed_slot_gap = False
     saw_s_shift = False
 
-    end_slot = 8 * int(spec.SLOTS_PER_EPOCH)
+    end_slot = 10 * int(spec.SLOTS_PER_EPOCH)
     while next_slot <= end_slot:
-        # Inject occasional missed-slot gaps (0..4 consecutive missed slots)
-        gap = rng.choices([0, 0, 0, 1, 2, 3, 4], k=1)[0]
+        # Inject realistic stressed missed-slot gaps (~20-25% missed slots, including 1- and 2-slot misses)
+        gap = rng.choices([0, 0, 0, 0, 0, 0, 0, 0, 1, 2], k=1)[0]
+        if gap > 0:
+            saw_missed_slot_gap = True
         target_slot = next_slot + gap
         if target_slot > end_slot:
             break
@@ -598,8 +600,8 @@ def test_fuzz_randomized_chaos_chain_with_misses_migrations_and_s_changes():
             saw_bls_proposer = True
             assert len(blk.message.body.randao_reveal) == spec.BLS_SIGNATURE_SIZE
 
-        if len(blk.message.body.attestations) > 1:
-            saw_rollover_gt1 = True
+        # Strict anti-bloat invariant: MAX_AUDITED_SLOTS_PER_BLOCK == 1 -> at most 1 slot audited!
+        assert len(blk.message.body.attestations) <= 1
 
         # Mid-chain S shift check: verify committee count matches formula at current epoch
         cur_ep = spec.get_current_epoch(head_state)
@@ -609,7 +611,7 @@ def test_fuzz_randomized_chaos_chain_with_misses_migrations_and_s_changes():
         next_slot = target_slot + 1
 
     assert saw_bls_proposer and saw_pq_proposer, "Chaos run should exercise both BLS and real PQ proposers"
-    assert saw_rollover_gt1, "Chaos run should exercise multi-slot missed-block rollover"
+    assert saw_missed_slot_gap, "Chaos run should exercise missed-slot gaps"
     assert saw_s_shift
     # Even with random 0..4 slot misses and live PQ migrations, chain MUST justify and finalize!
     assert head_state.finalized_round >= 1

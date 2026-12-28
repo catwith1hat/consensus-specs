@@ -16,12 +16,14 @@ PeerDAS-style subnet sampling to unaggregated post-quantum attestations:
   removed; BLS and `leanXMSS` share identical unaggregated containers).
 - Dynamic audit committees (`S` committees per slot, targeting
   `TARGET_AUDITED_ATTESTERS_PER_EPOCH = 8,192` audited attesters/epoch) with
-  secret ungrindable proposer VRF audit selection and strict
-  `inclusion_delay == 1` rollover (max `MAX_AUDITED_SLOTS_PER_BLOCK = 3`).
+  secret ungrindable proposer VRF audit selection and strict single-slot
+  `inclusion_delay == 1` auditing (`MAX_AUDITED_SLOTS_PER_BLOCK = 1`, no
+  missed-slot rollover).
 - Cumulative on-chain Casper FFG rounds over 100% of active stake with a
   3-clause `is_slashable_attestation_data` predicate and `3 * S` timeout.
-- Curve B stake-weighted PQ onboarding incentive (`+100%` -> `+29.6%` at 66% ->
-  `+10.7%` at 80% -> `0%` at 100%) for both PQ attesters and block proposers.
+- Smooth stake-weighted PQ onboarding incentive (`bonus(p) = 1 - p^4`, peaking
+  extra issuance at `p = 5^(-1/4) ~ 66.87%` and tapering from `+100%` to `0%`)
+  for both PQ attesters and block proposers.
 - Sync committees (EIP-8390) and in-block `payload_attestations` removed;
   `voluntary_exits` and `bls_to_execution_changes` preserved (zero forced exits).
 
@@ -257,8 +259,6 @@ class BuilderPQRegistrationRequests(ProgressiveList[BuilderPQRegistrationRequest
 | `TIMELY_HEAD_WEIGHT_PQ_DAS`   | `Uint64(15)`                                                                       |
 | `PARTICIPATION_FLAG_WEIGHTS_PQ_DAS` | `[TIMELY_SOURCE_WEIGHT_PQ_DAS, TIMELY_TARGET_WEIGHT, TIMELY_HEAD_WEIGHT_PQ_DAS]` |
 | `PQ_BONUS_SCALE`              | `Uint64(10000)`                                                                    |
-| `PQ_BONUS_NUMERATOR_COEFF`    | `Uint64(12)`                                                                       |
-| `PQ_BONUS_DENOMINATOR_COEFF`  | `Uint64(5)`                                                                        |
 
 ## Presets
 
@@ -269,7 +269,7 @@ class BuilderPQRegistrationRequests(ProgressiveList[BuilderPQRegistrationRequest
 | `PTC_SIZE_PQ_DAS`                   | `Uint64(2**5)` (= 32)     |
 | `TARGET_AUDITED_ATTESTERS_PER_EPOCH`| `Uint64(2**13)` (= 8,192) |
 | `MAX_COMMITTEES_PER_SLOT_PQ_DAS`    | `Uint64(2**8)` (= 256)    |
-| `MAX_AUDITED_SLOTS_PER_BLOCK`       | `Uint64(3)`               |
+| `MAX_AUDITED_SLOTS_PER_BLOCK`       | `Uint64(1)`               |
 | `FFG_ROUND_TIMEOUT_MULTIPLIER`      | `Uint64(3)`               |
 | `MIN_ROUNDS_TO_INACTIVITY_PENALTY`  | `Uint64(4)`               |
 
@@ -895,10 +895,10 @@ def compute_audited_committee_index(
 ```python
 def get_block_audited_slot_range(state: BeaconState, parent_slot: Slot) -> Sequence[Slot]:
     """
-    Return the prior un-audited slots that a block at ``state.slot`` audits
-    (normally just ``[state.slot - 1]``, or up to ``MAX_AUDITED_SLOTS_PER_BLOCK``
-    consecutive slots after missed blocks). Never audits pre-fork slots or
-    already-audited slots below ``parent_slot``.
+    Return the prior un-audited slot audited by a block at ``state.slot``:
+    strictly ``[state.slot - 1]`` when ``MAX_AUDITED_SLOTS_PER_BLOCK == 1``
+    (no missed-slot rollover). Never audits pre-fork slots or already-audited
+    slots below ``parent_slot``.
     """
     fork_slot = compute_start_slot_at_epoch(PQ_DAS_FORK_EPOCH)
     start_slot = max(
@@ -914,9 +914,10 @@ def get_block_audited_slot_range(state: BeaconState, parent_slot: Slot) -> Seque
 ```python
 def get_pq_reward_bonus_bps(state: BeaconState, epoch: Epoch) -> Uint64:
     """
-    Return the Curve B relative PQ reward boost in basis points (0..10,000):
-        bonus(p) = 12 * (1 - p)^2 / (12 * (1 - p)^2 + 5 * p)
+    Return the smooth relative PQ reward boost in basis points (0..10,000):
+        bonus(p) = 1 - p^4
     where p is the active effective balance share of PQ validators at ``epoch``.
+    Peak extra issuance occurs at p = 5^(-1/4) (~66.87%), strictly above 2/3.
     """
     total_increments = get_total_active_balance(state) // EFFECTIVE_BALANCE_INCREMENT
     pq_balance = Gwei(
@@ -928,12 +929,8 @@ def get_pq_reward_bonus_bps(state: BeaconState, epoch: Epoch) -> Uint64:
     )
     pq_increments = min(Uint64(pq_balance // EFFECTIVE_BALANCE_INCREMENT), total_increments)
     q = pq_increments * PQ_BONUS_SCALE // total_increments
-    b = PQ_BONUS_SCALE - q
-    numerator = PQ_BONUS_NUMERATOR_COEFF * b * b
-    denominator = numerator + PQ_BONUS_DENOMINATOR_COEFF * q * PQ_BONUS_SCALE
-    if denominator == 0:
-        return Uint64(0)
-    return Uint64(PQ_BONUS_SCALE * numerator // denominator)
+    q4 = (q * q * q * q) // (PQ_BONUS_SCALE * PQ_BONUS_SCALE * PQ_BONUS_SCALE)
+    return saturating_sub(PQ_BONUS_SCALE, q4)
 ```
 
 #### New `apply_pq_bonus`
@@ -941,7 +938,7 @@ def get_pq_reward_bonus_bps(state: BeaconState, epoch: Epoch) -> Uint64:
 ```python
 def apply_pq_bonus(amount: Gwei, bonus_bps: Uint64) -> Gwei:
     """
-    Apply a Curve B basis-point boost to ``amount``.
+    Apply a basis-point PQ reward boost to ``amount``.
     """
     return Gwei(amount + amount * bonus_bps // PQ_BONUS_SCALE)
 ```
