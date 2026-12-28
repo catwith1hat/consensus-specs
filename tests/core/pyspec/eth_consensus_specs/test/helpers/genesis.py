@@ -18,6 +18,7 @@ from eth_consensus_specs.test.helpers.forks import (
     is_post_gloas,
     is_post_heze,
     is_post_izar,
+    is_post_pq_das,
 )
 from eth_consensus_specs.test.helpers.fulu.state import (
     initialize_proposer_lookahead,
@@ -37,6 +38,16 @@ GENESIS_ETH1_BLOCK_HASH = b"\xda" * 32
 
 
 def build_mock_builder(spec, i: int, balance: int):
+    if is_post_pq_das(spec):
+        return spec.Builder(
+            pubkey=builder_pubkeys[i],
+            execution_address=spec.ExecutionAddress(spec.sha256(builder_pubkeys[i])[12:]),
+            balance=balance,
+            deposit_epoch=0,
+            withdrawable_epoch=spec.FAR_FUTURE_EPOCH,
+            pq_pubkey=spec.XMSSPubkey(),
+            pq_activation_epoch=spec.FAR_FUTURE_EPOCH,
+        )
     return spec.Builder(
         pubkey=xmss_builder_pubkeys[i] if is_post_izar(spec) else builder_pubkeys[i],
         execution_address=spec.ExecutionAddress(spec.sha256(builder_pubkeys[i])[12:]),
@@ -84,6 +95,20 @@ def build_mock_validator(spec, i: int, balance: int):
             exit_epoch=spec.FAR_FUTURE_EPOCH,
             withdrawable_epoch=spec.FAR_FUTURE_EPOCH,
             effective_balance=effective_balance,
+        )
+
+    if is_post_pq_das(spec):
+        return spec.Validator(
+            pubkey=active_pubkey,
+            withdrawal_credentials=withdrawal_credentials,
+            activation_eligibility_epoch=spec.FAR_FUTURE_EPOCH,
+            activation_epoch=spec.FAR_FUTURE_EPOCH,
+            exit_epoch=spec.FAR_FUTURE_EPOCH,
+            withdrawable_epoch=spec.FAR_FUTURE_EPOCH,
+            effective_balance=effective_balance,
+            pq_pubkey=spec.XMSSPubkey(),
+            vrf_root=spec.VRFRoot(),
+            pq_activation_epoch=spec.FAR_FUTURE_EPOCH,
         )
 
     return spec.Validator(
@@ -192,7 +217,7 @@ def create_genesis_state(spec, validator_balances, activation_threshold, builder
     # Set genesis validators root for domain separation and chain versioning
     state.genesis_validators_root = spec.hash_tree_root(state.validators)
 
-    if is_post_altair(spec) and not is_post_izar(spec):
+    if is_post_altair(spec) and not is_post_izar(spec) and not is_post_pq_das(spec):
         # Fill in sync committees
         # Note: A duplicate committee is assigned for the current and next committee at genesis
         state.current_sync_committee = spec.get_next_sync_committee(state)
@@ -259,6 +284,32 @@ def create_genesis_state(spec, validator_balances, activation_threshold, builder
     if is_post_fulu(spec):
         # Initialize proposer lookahead list
         state.proposer_lookahead = initialize_proposer_lookahead(spec, state)
+
+    if is_post_pq_das(spec):
+        state.audited_slots = spec.AuditedSlots(
+            data=[
+                spec.AuditedSlot(
+                    slot=spec.Slot(0),
+                    committee_index=spec.CommitteeIndex(0),
+                    committee_count=spec.Uint64(1),
+                    audited=spec.Boolean(False),
+                )
+                for _ in range(2 * spec.SLOTS_PER_EPOCH)
+            ]
+        )
+        empty_votes = spec.RoundTargetVotes(
+            data=[spec.Boolean(False) for _ in range(len(state.validators))]
+        )
+        state.previous_round_target_votes = empty_votes
+        state.current_round_target_votes = empty_votes.copy()
+        state.current_ffg_round = spec.Uint64(1)
+        state.previous_round_start_epoch = spec.GENESIS_EPOCH
+        state.current_round_start_epoch = spec.GENESIS_EPOCH
+        state.previous_round_target_root = spec.Root()
+        state.current_round_target_root = spec.Root()
+        state.previous_justified_round = spec.Uint64(0)
+        state.current_justified_round = spec.Uint64(0)
+        state.finalized_round = spec.Uint64(0)
 
     return state
 

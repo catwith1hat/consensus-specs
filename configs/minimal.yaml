@@ -66,6 +66,9 @@ EIP7805_FORK_EPOCH: 18446744073709551615
 # EIP8198
 EIP8198_FORK_VERSION: 0xe8198001
 EIP8198_FORK_EPOCH: 18446744073709551615
+# [customized] PQ-DAS
+PQ_DAS_FORK_VERSION: 0xda500001
+PQ_DAS_FORK_EPOCH: 18446744073709551615
 
 # Time parameters
 # ---------------------------------------------------------------
@@ -119,6 +122,10 @@ INCLUSION_LIST_DUE_BPS: 7500
 # EIP8198
 # 5000 milliseconds
 SLOT_DURATION_MS_EIP8198: 5000
+
+# PQ-DAS
+# 2 epochs (= MIN_SEED_LOOKAHEAD + 1)
+PQ_ACTIVATION_DELAY_EPOCHS: 2
 
 # Validator cycle
 # ---------------------------------------------------------------
@@ -253,6 +260,14 @@ MAX_TRANSACTIONS_BYTES_PER_INCLUSION_LIST: 8192
 # EIP8198
 # 2**12 * 8 * 6,000 (= 196,608,000) milliseconds, ~2.3 days
 MIN_BLOB_DATA_RETENTION_MS: 196608000
+
+# PQ-DAS
+# 2**7 (= 128) attestation subnets (mirrors PeerDAS)
+PQ_DAS_SUBNET_COUNT: 128
+# 4 persistent subnets per lean node
+SUBNETS_PER_NODE_PQ_DAS: 4
+# 2 decoy subnets mixed with proposer audit subscriptions
+LEAN_NODE_DECOY_SUBNETS: 2
 
 
 # Scheduling

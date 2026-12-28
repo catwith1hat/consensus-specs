@@ -2,6 +2,7 @@ from .constants import (
     ALL_PHASES,
     MAINNET,
     MINIMAL,
+    PQ_DAS,
 )
 from .execution_engine import get_test_execution_engine
 from .forks import is_post_bellatrix
@@ -11,7 +12,7 @@ from .typing import (
     SpecForkName,
 )
 
-ALL_EXECUTABLE_SPEC_NAMES = ALL_PHASES
+ALL_EXECUTABLE_SPEC_NAMES = (*ALL_PHASES, PQ_DAS)
 
 # import the spec for each fork and preset
 for fork in ALL_EXECUTABLE_SPEC_NAMES:

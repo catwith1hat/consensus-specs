@@ -1,0 +1,34 @@
+# Minimal preset - PQ-DAS
+
+# Misc
+# ---------------------------------------------------------------
+# [customized] 2**3 (= 8) validators
+PTC_SIZE_PQ_DAS: 8
+# [customized] 2**5 (= 32) target audited attesters per epoch (S=2 for 64 validators, S=1 for <=32)
+TARGET_AUDITED_ATTESTERS_PER_EPOCH: 32
+# [customized] 2**6 (= 64) max audit committees per slot
+MAX_COMMITTEES_PER_SLOT_PQ_DAS: 64
+# 3 rollover slots max per block
+MAX_AUDITED_SLOTS_PER_BLOCK: 3
+# 3 * S epochs per FFG round timeout
+FFG_ROUND_TIMEOUT_MULTIPLIER: 3
+# 4 rounds before inactivity leak
+MIN_ROUNDS_TO_INACTIVITY_PENALTY: 4
+
+# Max operations per block
+# ---------------------------------------------------------------
+# 2**4 (= 16)
+MAX_ATTESTATIONS_PQ_DAS: 16
+# [customized] 2**7 (= 128) signatures
+MAX_ATTESTATION_SIGNATURES_PER_BLOCK: 128
+# [customized] 2**6 (= 64) signatures
+MAX_ATTESTER_SLASHING_SIGNATURES_PER_BLOCK: 64
+# [customized] 2**5 (= 32) attester slashings
+MAX_ATTESTER_SLASHINGS_PQ_DAS: 32
+
+# Execution
+# ---------------------------------------------------------------
+# 2**10 (= 1,024)
+MAX_VALIDATOR_PQ_REGISTRATION_REQUESTS_PER_PAYLOAD: 1024
+# 2**10 (= 1,024)
+MAX_BUILDER_PQ_REGISTRATION_REQUESTS_PER_PAYLOAD: 1024

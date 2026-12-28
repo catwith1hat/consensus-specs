@@ -1,7 +1,9 @@
-from eth_consensus_specs.test.helpers.forks import is_post_izar
+from eth_consensus_specs.test.helpers.forks import is_post_izar, is_post_pq_das
 
 
 def get_ptc_size(spec):
+    if is_post_pq_das(spec):
+        return spec.PTC_SIZE_PQ_DAS
     if is_post_izar(spec):
         return spec.PTC_SIZE_IZAR
     return spec.PTC_SIZE
